@@ -135,6 +135,7 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 - iOS 푸시 배너: `sw.js` `showNotification` 옵션에 **`renotify: true`** + tag 없으면 `mt-msg-<id|ts>` 고유 tag. `api/_push.js` 는 새 메시지 `tag: 'mt-msg-<message id>'`, 테스트 `tag: 'mt-test-<Date.now()>'`, 제목은 `room_name`. `setAppBadge(unreadCount)`/`clearAppBadge()` 기존 동작 유지
 - 검증(API 모킹, 실제 `mt_*` 무접촉): `test_custom.py` **86/86** — 프리셋 6종·직접 고르기·기본색 초기화·새로고침 유지·다크 톤다운, 단톡방 이름 헤더/title/다른 가족 폴링 반영, 내 이름 말풍선·답장 인용·가족 목록·기본 글자, 프로필 사진 256×256 가운데 크롭 JPEG(업로드 바이트 검증)·상단/말풍선/가족 목록 표시·교체·제거·새로고침 유지, 320/390/768/1024 넘침·겹침 0, 콘솔 오류 0, sw.js `renotify`·고유 tag 단위 검증 · `test_push_node.js` **48/48** · 회귀 `test_composer.py` **95/95** · `test_kb_lastmsg.py` **96/96** · `test_reply.py` **29/29** · `test_push.py` **46/46**
 - 스크린샷 `mt-custom-settings.png`(390, 설정의 내 프로필·이름·방 이름·배경색) · `mt-custom-chat.png`(390, 바뀐 방 이름·배경색·프로필 사진·이름·답장 인용)
+- 배포 검증(커밋 `babe576`): Vercel 자동 배포 READY · 배포 정적 파일 **14/14 SHA-256 일치** · 배포본 미러로 `test_custom` **86/86** · `test_push` **46/46** · `test_composer` **95/95** · `test_kb_lastmsg` **96/96** · `test_reply` **29/29** 재통과 · 실서비스 새 액션(`room_name·my_name·chat_bg·avatar_upload_url·avatar_set·avatar_remove·photo_urls`) 모두 토큰 없음/가짜 토큰 `unauthorized` · DB `mt_migration v3` 재실행 2회 안전, 기존 가족 데이터(구성원 4명·이름·메시지) 무손상 (가족 사용으로 메시지·읽음 위치·구독만 자연 증가) · 임시 Supabase PAT·vault 시크릿 삭제
 
 ### 스크린샷 (`screenshots/`)
 
