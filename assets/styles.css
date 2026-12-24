@@ -49,6 +49,7 @@
   --shadow: 0 10px 30px rgba(22, 84, 64, 0.10);
   --shadow-soft: 0 2px 8px rgba(22, 84, 64, 0.06);
   --mark: #b6f0d8;
+  --photo-max: 232px;
 }
 
 [data-theme="dark"] {
@@ -567,7 +568,7 @@ img { max-width: 100%; }
   font-size: 13px;
   padding: 7px 12px;
 }
-.bubble.photo-bubble { padding: 4px; overflow: hidden; }
+.bubble.photo-bubble { padding: 4px; overflow: hidden; width: -moz-fit-content; width: fit-content; }
 .bubble.photo-bubble .txt { padding: 6px 9px 5px; white-space: pre-wrap; }
 .photo-btn {
   display: block;
@@ -579,13 +580,13 @@ img { max-width: 100%; }
   border-radius: 14px;
   overflow: hidden;
   cursor: zoom-in;
-  max-width: min(232px, 100%);
+  max-width: var(--photo-max);
 }
 .msg.mine .photo-btn { margin-left: auto; }
 .photo-img {
   display: block;
   width: auto;
-  max-width: 100%;
+  max-width: var(--photo-max);
   max-height: 300px;
   object-fit: cover;
   border-radius: 14px;
@@ -1171,7 +1172,7 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
   .topbar { padding-left: 20px; padding-right: 16px; }
   .pin-wrap, .search-wrap { padding-left: 20px; padding-right: 20px; }
   .top-titles h1 { font-size: 21px; }
-  .photo-btn { max-width: min(300px, 100%); }
+  :root { --photo-max: 300px; }
   .photo-img { max-height: 360px; }
   .msg-scroll .day { margin-top: 16px; }
 }
