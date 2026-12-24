@@ -325,6 +325,65 @@ begin
   return jsonb_build_object('ok', true, 'message', public.mt_message_json(v_id, v_mid));
 end $$;
 
+-- 11-1. 새 구성원이 가입할 때는 그 시점까지의 지난 대화를 '이미 지난 기록'으로 두고
+--       안 읽은 개수를 0 에서 시작한다(가입 직후 옛 메시지가 새 알림처럼 쌓이지 않도록).
+create or replace function public.mt_auth_signup(p_role text, p_username text, p_password text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+  v_role text := lower(btrim(coalesce(p_role, '')));
+  v_name text := lower(btrim(coalesce(p_username, '')));
+  v_pw text := coalesce(p_password, '');
+  v_m public.mt_members;
+  v_token text;
+  v_exp timestamptz := now() + interval '60 days';
+begin
+  if v_role not in ('mom','dad','hamin','hayul') then
+    return jsonb_build_object('ok', false, 'code', 'bad_role');
+  end if;
+  if v_name !~ '^[가-힣a-z0-9]{2,20}$' then
+    return jsonb_build_object('ok', false, 'code', 'bad_username');
+  end if;
+  if length(v_pw) < 4 or length(v_pw) > 100 then
+    return jsonb_build_object('ok', false, 'code', 'bad_password');
+  end if;
+  if exists (select 1 from public.mt_members where role = v_role) then
+    return jsonb_build_object('ok', false, 'code', 'role_taken');
+  end if;
+  if exists (select 1 from public.mt_members where username = v_name) then
+    return jsonb_build_object('ok', false, 'code', 'username_taken');
+  end if;
+
+  insert into public.mt_members (role, display_name, username, password_hash, avatar_color, last_read_message_id)
+  select v_role, r.name, v_name, extensions.crypt(v_pw, extensions.gen_salt('bf', 10)), r.color,
+         coalesce((select max(id) from public.mt_messages), 0)
+    from (values
+      ('mom','엄마','#6FC2A0'),
+      ('dad','아빠','#4E9E8A'),
+      ('hamin','하민','#9CCB7E'),
+      ('hayul','하율','#F0C76E')
+    ) as r(role, name, color)
+   where r.role = v_role
+  on conflict do nothing
+  returning * into v_m;
+
+  if v_m.id is null then
+    if exists (select 1 from public.mt_members where role = v_role) then
+      return jsonb_build_object('ok', false, 'code', 'role_taken');
+    end if;
+    return jsonb_build_object('ok', false, 'code', 'username_taken');
+  end if;
+
+  v_token := encode(extensions.gen_random_bytes(32), 'hex');
+  insert into public.mt_sessions (token_hash, member_id, expires_at)
+  values (encode(extensions.digest(v_token, 'sha256'), 'hex'), v_m.id, v_exp);
+
+  return jsonb_build_object('ok', true, 'token', v_token, 'member', public.mt_member_json(v_m), 'expires_at', v_exp);
+end $$;
+
 -- 12. 함수 실행 권한: service_role 만 -------------------------------------------
 do $$
 declare
@@ -340,7 +399,8 @@ begin
     'public.mt_list_push_targets(text,boolean)',
     'public.mt_auth_logout(text,text)',
     'public.mt_message_json(bigint,uuid)',
-    'public.mt_chat_send(text,text,text,int,int,bigint)'
+    'public.mt_chat_send(text,text,text,int,int,bigint)',
+    'public.mt_auth_signup(text,text,text)'
   ] loop
     execute 'revoke all on function ' || fn || ' from public, anon, authenticated';
     execute 'grant execute on function ' || fn || ' to service_role';
