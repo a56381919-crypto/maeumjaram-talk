@@ -60,3 +60,28 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 ```
 
 테스트 계정·메시지·사진은 검증 후 `work/maeumjaram-talk/reset_db.py` 로 모두 지웠습니다.
+
+## 검증 결과 (2026-12-24)
+
+- 자동 E2E(`work/maeumjaram-talk/qa.py`): **로컬 89/89 · 배포본 미러 91/91 통과**, 콘솔 오류 0 · 페이지 오류 0
+  - 미러 = Vercel 에서 내려받은 배포 정적 파일 + 실제 Vercel 서버리스 함수(`/api/*`) + 실제 Supabase
+  - 가입 물리 검증(짧은 아이디·짧은 비번·불일치·역할 미선택), 역할 중복 가입 차단(`role_taken`), 중복 아이디 차단, 로그인/로그아웃/새로고침 유지
+  - bcrypt 해시 저장·SHA-256 세션 토큰, 메시지 송수신·3.5초 폴링 자동 갱신·날짜 구분선·URL 링크·긴 글 줄바꿈
+  - 사진 1280px JPEG 압축·비공개 버킷 업로드·썸네일·라이트박스, 남의 사진/메시지 삭제 API 차단(`forbidden`), 본인 메뉴에만 삭제 항목
+  - 사진함: `사진 N장 · 약 X MB`, 엄마는 가족 사진 정리, 일반 구성원은 본인 사진만 삭제 버튼, 삭제 확인 창(취소 시 유지)
+  - 사진함 삭제 · `사진만 삭제` · 사진 메시지 삭제 → **Storage 실제 파일 삭제 확인**, 글 없는 사진 메시지는 `삭제된 메시지예요`로 정리
+  - 이모지 반응 토글(개수·내 반응·색 점), 공지 고정/접기/해제, 검색 필터·하이라이트·개수
+  - 비밀번호 변경: 틀린 현재 비번·불일치·4자 미만 거부 → 성공 → 옛 비번 로그인 거부 / 새 비번 로그인 성공
+  - 320 / 390 / 768 / 1024px 가로 넘침·겹침 0, 다크모드 전환
+- 배포 정적 파일 13개 SHA-256 일치(불일치 0·누락 0)
+- 실서비스(https://maeumjaram-talk.vercel.app)를 실제 브라우저로도 확인: 로그인 → 사진 2장이 blob URL 로 정상 표시(CORS 정상) → 로그아웃 후 정리된 로그인 화면
+- 검증 후 정리: `mt_members 0 · mt_sessions 0 · mt_messages 0 · mt-chat-photos 객체 0 · 공지 해제`, 임시 Supabase PAT · Vercel 토큰 · vault 시크릿 삭제. 기존 `studies` · `study_*` · `hy_*` 무사.
+
+### 스크린샷 (`screenshots/`)
+
+- `mt-login.png` — 390px 로그인 화면
+- `mt-chat-mobile.png` — 390px 가족 대화(공지 배너 · 날짜 구분선 · 사진 · 이모지 반응)
+- `mt-chat-tablet.png` — 1024px 태블릿
+- `mt-settings.png` — 390px 설정 시트(가족 · 사진 관리 · 비밀번호 변경)
+- 추가: `mt-signup.png`, `mt-photos.png`(사진함), `mt-lightbox.png`, `mt-dark.png`, `mt-320.png`, `mt-live.png`(실서비스)
+
