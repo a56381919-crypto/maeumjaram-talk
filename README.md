@@ -63,7 +63,7 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 
 ## 검증 결과 (2026-12-24)
 
-- 자동 E2E(`work/maeumjaram-talk/qa.py`): **로컬 89/89 · 배포본 미러 91/91 통과**, 콘솔 오류 0 · 페이지 오류 0
+- 자동 E2E(`work/maeumjaram-talk/qa.py`): **로컬 89/89 · 최종 배포본 미러 91/91 통과**, 콘솔 오류 0 · 페이지 오류 0
   - 미러 = Vercel 에서 내려받은 배포 정적 파일 + 실제 Vercel 서버리스 함수(`/api/*`) + 실제 Supabase
   - 가입 물리 검증(짧은 아이디·짧은 비번·불일치·역할 미선택), 역할 중복 가입 차단(`role_taken`), 중복 아이디 차단, 로그인/로그아웃/새로고침 유지
   - bcrypt 해시 저장·SHA-256 세션 토큰, 메시지 송수신·3.5초 폴링 자동 갱신·날짜 구분선·URL 링크·긴 글 줄바꿈
