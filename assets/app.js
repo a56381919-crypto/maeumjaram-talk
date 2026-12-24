@@ -63,6 +63,7 @@
     draftPhoto: null,
     needScrollBottom: true,
     reactSeq: {},
+    reactChain: {},
     longPress: { timer: null, fired: false, x: 0, y: 0 },
     confirmCb: null,
     toastTimer: null
@@ -376,6 +377,7 @@
     S.settingsView = 'main';
     S.draftPhoto = null;
     S.reactSeq = {};
+    S.reactChain = {};
     S.needScrollBottom = true;
     S.connected = null;
     S.sending = false;
@@ -858,34 +860,40 @@
   }
 
   /* ───────────── 반응 · 공지 · 삭제 ───────────── */
-  async function doReact(id, emoji) {
+  function doReact(id, emoji) {
     var m = findMsg(id); if (!m) return;
     var key = String(m.id);
-    var seq = (S.reactSeq[key] = (S.reactSeq[key] || 0) + 1);
-    var prev = JSON.parse(JSON.stringify(m.reactions || {}));
-    var list = (m.reactions && m.reactions[emoji]) ? m.reactions[emoji].slice() : [];
     var meRole = S.me.role;
+    // 낙관적 토글 (화면에 바로 반영)
+    var list = (m.reactions && m.reactions[emoji]) ? m.reactions[emoji].slice() : [];
     var idx = list.indexOf(meRole);
     if (idx >= 0) list.splice(idx, 1); else list.push(meRole);
     if (!m.reactions) m.reactions = {};
     if (list.length) m.reactions[emoji] = list; else delete m.reactions[emoji];
     renderList(); renderMenu(); positionMenu();
-    try {
-      var res = await api('/api/chat', { action: 'react', token: S.token, id: id, emoji: emoji });
-      if (S.reactSeq[key] !== seq) return;
-      if (res.ok) {
-        m.reactions = res.reactions || {};
-        renderList(); renderMenu(); positionMenu();
-      } else {
-        m.reactions = prev; renderList(); renderMenu(); positionMenu();
-        if (res.code === 'unauthorized') handleUnauthorized();
-        else toast('반응을 남기지 못했어요.', 'err');
-      }
-    } catch (e) {
-      if (S.reactSeq[key] !== seq) return;
-      m.reactions = prev; renderList(); renderMenu(); positionMenu();
-      toast('반응을 남기지 못했어요.', 'err');
-    }
+    // 같은 메시지의 반응 요청은 순서대로 하나씩 보내 서버 토글 상태를 지키고,
+    // 가장 마지막 요청의 응답만 화면에 적용합니다.
+    S.reactSeq[key] = (S.reactSeq[key] || 0) + 1;
+    var mySeq = S.reactSeq[key];
+    var prior = S.reactChain[key] || Promise.resolve();
+    S.reactChain[key] = prior.then(function () {
+      return api('/api/chat', { action: 'react', token: S.token, id: id, emoji: emoji }).then(function (res) {
+        if (S.reactSeq[key] !== mySeq) return;
+        if (res && res.ok) {
+          m.reactions = res.reactions || {};
+          renderList(); renderMenu(); positionMenu();
+        } else if (res && res.code === 'unauthorized') {
+          handleUnauthorized();
+        } else {
+          toast('반응을 남기지 못했어요.', 'err');
+          refresh(false);
+        }
+      }).catch(function () {
+        if (S.reactSeq[key] !== mySeq) return;
+        toast('반응을 남기지 못했어요.', 'err');
+        refresh(false);
+      });
+    });
   }
   async function doPin(id, pin) {
     closeMenu();
