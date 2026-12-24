@@ -467,7 +467,7 @@ html.kb-open #app {
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-  padding: 12px 12px 6px;
+  padding: 12px 12px 20px;
   scroll-behavior: auto;
   background:
     radial-gradient(90% 40% at 100% 0%, rgba(80, 190, 152, 0.08), transparent 70%),
@@ -1171,7 +1171,7 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
   .top-logo { width: 30px; height: 30px; }
   .top-btn { width: 36px; height: 36px; }
   .avatar-btn { width: 33px; height: 33px; font-size: 13px; }
-  .msg-scroll { padding: 10px 8px 4px; }
+  .msg-scroll { padding: 10px 8px 20px; }
   .msg-col { max-width: calc(100% - 84px); }
   .msg .avatar { width: 30px; height: 30px; font-size: 13px; }
   .composer { padding-left: 7px; padding-right: 7px; }
@@ -1186,7 +1186,7 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
 }
 
 @media (min-width: 768px) {
-  .msg-scroll { padding: 16px 24px 8px; }
+  .msg-scroll { padding: 16px 24px 20px; }
   .msg-col { max-width: min(70%, 520px); }
   .composer { padding-left: 18px; padding-right: 18px; }
   .topbar { padding-left: 20px; padding-right: 16px; }

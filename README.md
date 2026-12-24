@@ -71,6 +71,14 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 - 검증(`work/maeumjaram-talk/test_composer.py`, API 모킹): **95/95 통과** — 320/390/768/1024px에서 입력창 하단−`innerHeight` 오차 0px, 키보드 열림(vv 500)→offsetTop 변화(90→0)→높이 변화→닫힘→5회 반복→전송·스크롤→offsetTop 흔들림 뒤에도 하단 오차 0px·변수 누적 없음, 라이트/다크 말풍선 색 계산값 일치
 - 스크린샷: `screenshots/mt-composer-fixed.png`
 
+## 키보드 열릴 때 마지막 메시지가 입력창에 가리지 않게 수정 (2026-12-24)
+
+- 증상: 채팅 입력창을 눌러 키보드가 열리면(입력창 focus) 마지막 메시지·반응 줄이 줄어든 메시지 영역 아래로 숨어 입력창에 가려짐
+- 원인: 키보드가 열리며 `#app`/`.msg-scroll` 높이가 줄어들 때 `scrollTop`이 예전 값에 머물렀고, `focus` 후 280ms 재시도도 이미 줄어든 높이에서 `isNearBottom()`(90px)이 false라 실행되지 않음
+- 수정: 입력창 `focus` 시 즉시+80/220/400ms 맨 아래로(`pinBottom`), `applyVH()`에서 키보드 열림·높이 변화 시 포커스 직후(900ms 이내)이거나 줄기 전 바닥 350px 이내였으면 맨 아래 재정렬, `autoGrow()`(여러 줄 확장)·임시 사진 영역·사진 로드로 목록 높이가 늘 때도 바닥 근처면 맨 아래 유지, `.msg-scroll` 하단 여유 패딩 20px
+- 검증: `work/maeumjaram-talk/test_composer.py` **95/95 통과**(회귀), `work/maeumjaram-talk/test_kb_lastmsg.py` **96/96 통과** — 키보드 열림(vv 844→500, offsetTop 0→90) 직후 마지막 메시지·반응 줄·시각 줄의 `bottom <= composer.top - 4px`, 여러 줄 확장·blur 복귀·열림/닫힘 5회 반복·위로 스크롤 뒤 입력창 클릭에서도 동일
+- 스크린샷: `screenshots/mt-keyboard-last-msg.png` (390×500 키보드 영역)
+
 ## 검증 결과 (2026-12-24)
 
 - 자동 E2E(`work/maeumjaram-talk/qa.py`): **로컬 89/89 · 최종 배포본 미러 91/91 통과**, 콘솔 오류 0 · 페이지 오류 0

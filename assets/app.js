@@ -62,6 +62,9 @@
     compressing: false,
     draftPhoto: null,
     needScrollBottom: true,
+    stickBottom: true,
+    kbScrollUntil: 0,
+    kbScrollTimers: [],
     reactSeq: {},
     reactChain: {},
     longPress: { timer: null, fired: false, x: 0, y: 0 },
@@ -223,12 +226,29 @@
     var ih = window.innerHeight || root.clientHeight || 0;
     var vh = vv.height || ih;
     var gap = ih - vh;
+    var distBefore = distFromBottom();
     if (typingFocused() && gap > 120) {
       var h = Math.max(200, Math.round(vh));
       var top = Math.max(0, Math.round(vv.offsetTop || 0));
+      var prevH = root.style.getPropertyValue('--app-h');
+      var prevTop = root.style.getPropertyValue('--app-top');
+      var wasOpen = root.classList.contains('kb-open');
       root.style.setProperty('--app-h', h + 'px');
       root.style.setProperty('--app-top', top + 'px');
       root.classList.add('kb-open');
+      var changed = !wasOpen || prevH !== (h + 'px') || prevTop !== (top + 'px');
+      /* 키보드가 열리며 메시지 영역이 줄어들 때 scrollTop 이 예전 값에 머물면
+         마지막 메시지가 입력창 뒤로 숨어 버린다. 포커스 직후이거나 줄기 전
+         바닥 근처(350px 이내)였다면 줄어든 높이에서도 맨 아래를 다시 맞춘다. */
+      if (changed && (Date.now() < S.kbScrollUntil || distBefore < 350)) {
+        S.stickBottom = true;
+        scrollBottom();
+        if (window.requestAnimationFrame) {
+          window.requestAnimationFrame(function () {
+            if (S.view === 'chat' && root.classList.contains('kb-open')) scrollBottom();
+          });
+        }
+      }
     } else {
       resetViewport();
     }
@@ -430,6 +450,7 @@
     S.reactSeq = {};
     S.reactChain = {};
     S.needScrollBottom = true;
+    S.stickBottom = true;
     S.connected = null;
     S.sending = false;
     renderChatSkeleton();
@@ -503,13 +524,22 @@
       }
     });
     input.addEventListener('focus', function () {
-      setTimeout(function () { if (S.needScrollBottom || isNearBottom()) scrollBottom(); }, 280);
+      /* 채팅 입력창을 누르면 마지막 메시지가 항상 보이도록: 즉시 + 키보드가
+         열리며 높이가 바뀌는 동안 몇 번 더 맨 아래로 맞춘다. */
+      S.kbScrollUntil = Date.now() + 900;
+      pinBottom();
     });
     sendBtn.addEventListener('click', sendCurrent);
     sc.addEventListener('scroll', function () {
-      if (isNearBottom()) hideJump();
+      S.stickBottom = isNearBottom();
+      if (S.stickBottom) hideJump();
       if (S.menuId != null) closeMenu();
     }, { passive: true });
+    /* 사진이 늦게 로드돼 목록 높이가 늘어나도, 바닥을 보고 있으면 맨 아래 유지 */
+    list.addEventListener('load', function (ev) {
+      var t = ev.target;
+      if (t && t.tagName === 'IMG' && t.classList && t.classList.contains('photo-img') && S.stickBottom) scrollBottom();
+    }, true);
     $('#jumpBtn').addEventListener('click', function () { scrollBottom(true); hideJump(); });
     list.addEventListener('click', handleListClick);
     list.addEventListener('pointerdown', onListPointerDown, { passive: true });
@@ -637,14 +667,30 @@
   }
 
   /* ───────────── 메시지 목록 렌더 ───────────── */
+  function distFromBottom() {
+    var sc = $('#msgScroll'); if (!sc) return 0;
+    return sc.scrollHeight - sc.scrollTop - sc.clientHeight;
+  }
   function isNearBottom() {
-    var sc = $('#msgScroll'); if (!sc) return true;
-    return sc.scrollHeight - sc.scrollTop - sc.clientHeight < 90;
+    return distFromBottom() < 90;
   }
   function scrollBottom(smooth) {
     var sc = $('#msgScroll'); if (!sc) return;
     if (smooth && sc.scrollTo) { try { sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' }); return; } catch (e) {} }
     sc.scrollTop = sc.scrollHeight;
+  }
+  /* 입력창 포커스·키보드 열림 직후: 지금 바로 + 80/220/400ms 뒤 한 번 더 맨 아래로 */
+  function pinBottom() {
+    if (S.view !== 'chat') return;
+    S.stickBottom = true;
+    scrollBottom();
+    for (var i = 0; i < S.kbScrollTimers.length; i++) clearTimeout(S.kbScrollTimers[i]);
+    S.kbScrollTimers = [80, 220, 400].map(function (ms) {
+      return setTimeout(function () {
+        if (S.view !== 'chat') return;
+        if (typingFocused()) { S.stickBottom = true; scrollBottom(); }
+      }, ms);
+    });
   }
   function showJump() { var b = $('#jumpBtn'); if (b) b.hidden = false; }
   function hideJump() { var b = $('#jumpBtn'); if (b) b.hidden = true; }
@@ -742,10 +788,10 @@
     var prevTop = sc.scrollTop;
     list.innerHTML = listHTML();
     updateSearchCount();
-    if (S.needScrollBottom || near) sc.scrollTop = sc.scrollHeight;
-    else sc.scrollTop = prevTop;
+    if (S.needScrollBottom || near) { sc.scrollTop = sc.scrollHeight; S.stickBottom = true; }
+    else { sc.scrollTop = prevTop; S.stickBottom = near; }
     S.needScrollBottom = false;
-    if (near) hideJump();
+    if (S.stickBottom) hideJump();
     if (S.menuId != null) { if (findMsg(S.menuId)) positionMenu(); else closeMenu(); }
   }
   window.__mtImgFail = function (img) {
@@ -1141,10 +1187,12 @@
   }
   function renderDraftPhoto() {
     var box = $('#draftPhoto'); if (!box) return;
+    var distBefore = distFromBottom();
     var d = S.draftPhoto;
-    if (!d) { box.innerHTML = ''; return; }
+    if (!d) { box.innerHTML = ''; if (distBefore < 240) scrollBottom(); return; }
     box.innerHTML = '<div class="draft-photo"><img src="' + esc(d.url) + '" alt="보낼 사진"><span>사진 1장 준비됐어요 · ' + esc(fmtBytes(d.blob.size)) + '</span>' +
       '<button type="button" class="draft-x" id="draftX" aria-label="사진 빼기">✕</button></div>';
+    if (distBefore < 240) scrollBottom();
   }
   function clearDraftPhoto() {
     if (S.draftPhoto) { try { URL.revokeObjectURL(S.draftPhoto.url); } catch (e) {} }
@@ -1153,8 +1201,11 @@
   }
   function autoGrow() {
     var ta = $('#msgInput'); if (!ta) return;
+    var distBefore = distFromBottom();
     ta.style.height = 'auto';
     ta.style.height = Math.min(118, Math.max(42, ta.scrollHeight)) + 'px';
+    /* 여러 줄로 입력창이 커져 메시지 영역이 줄어도 바닥 근처면 맨 아래 유지 */
+    if (distBefore < 240) scrollBottom();
   }
   function updateSendBtn() {
     var ta = $('#msgInput'), btn = $('#sendBtn'); if (!btn || !ta) return;
