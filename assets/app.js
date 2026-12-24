@@ -40,6 +40,9 @@
     urls: {},
     urlSkip: {},
     urlsPending: false,
+    blobUrls: {},
+    blobPending: {},
+    blobFail: {},
     hash: '',
     connected: null,
     pollTimer: null,
@@ -361,6 +364,9 @@
     S.photoTotal = { count: 0, bytes: 0 };
     S.urls = {};
     S.urlSkip = {};
+    S.blobUrls = {};
+    S.blobPending = {};
+    S.blobFail = {};
     S.searchOpen = false;
     S.query = '';
     S.expandedPin = false;
@@ -380,7 +386,7 @@
   }
   function resetChatState() {
     S.messages = []; S.members = []; S.pinned = null; S.pending = []; S.photos = [];
-    S.photoTotal = { count: 0, bytes: 0 }; S.urls = {}; S.hash = ''; S.searchOpen = false; S.query = '';
+    S.photoTotal = { count: 0, bytes: 0 }; S.urls = {}; S.blobUrls = {}; S.blobPending = {}; S.blobFail = {}; S.hash = ''; S.searchOpen = false; S.query = '';
     S.draftPhoto = null; S.menuId = null; S.lightbox = null; S.openSettings = false; S.settingsView = 'main';
   }
   function renderChatSkeleton() {
@@ -631,9 +637,9 @@
     if (m.deleted) {
       bubble = '<div class="bubble deleted">삭제된 메시지예요</div>';
     } else if (m.photo_path || m.previewUrl) {
-      var url = m.previewUrl || (m.photo_path && S.urls[m.photo_path] && S.urls[m.photo_path].url) || '';
+      var url = m.previewUrl || photoSrc(m.photo_path);
       var img = url
-        ? '<img class="photo-img" src="' + esc(url) + '" alt="' + esc((m.display_name || '가족') + '의 사진') + '" loading="lazy" onerror="window.__mtImgFail&&window.__mtImgFail(this)">'
+        ? '<img class="photo-img" src="' + esc(url) + '" alt="' + esc((m.display_name || '가족') + '의 사진') + '" loading="lazy">'
         : '<div class="photo-ph">사진 불러오는 중…</div>';
       bubble = '<div class="bubble photo-bubble">' +
         '<button class="photo-btn" type="button" data-act="photo" data-id="' + esc(idAttr) + '" aria-label="사진 크게 보기">' + img + '</button>' +
@@ -701,7 +707,37 @@
     ensurePhotoUrls(true);
   };
 
-  /* ───────────── 사진 서명 URL ───────────── */
+  /* ───────────── 사진 서명 URL · blob 캐시 ───────────── */
+  function photoSrc(path) {
+    if (!path) return '';
+    if (S.blobUrls[path]) return S.blobUrls[path];
+    if (S.blobFail[path] && S.urls[path]) return S.urls[path].url;
+    return '';
+  }
+  function downloadBlob(path, url) {
+    if (S.blobUrls[path] || S.blobPending[path]) return;
+    S.blobPending[path] = true;
+    fetch(url).then(function (r) {
+      if (!r.ok) throw new Error('img_fetch');
+      return r.blob();
+    }).then(function (b) {
+      delete S.blobPending[path];
+      if (!S.blobUrls[path]) S.blobUrls[path] = URL.createObjectURL(b);
+      renderList();
+      renderPin();
+      if (S.openSettings && S.settingsView === 'photos') { detachToastFrom($('#sheet')); renderSheet(); }
+      if (S.lightbox) {
+        var lm = findMsg(S.lightbox.id);
+        var u = lm && photoSrc(lm.photo_path);
+        if (u) $('#lbImg').src = u;
+      }
+    }).catch(function () {
+      delete S.blobPending[path];
+      S.blobFail[path] = true;
+      renderList();
+      if (S.openSettings && S.settingsView === 'photos') { detachToastFrom($('#sheet')); renderSheet(); }
+    });
+  }
   function allPhotoPaths() {
     var arr = [], seen = {};
     function add(p) { if (p && !seen[p]) { seen[p] = 1; arr.push(p); } }
@@ -729,12 +765,13 @@
         if (urls[p]) { S.urls[p] = { url: urls[p], exp: Date.now() + ttl }; delete S.urlSkip[p]; }
       });
       need.forEach(function (p) { if (!urls[p]) S.urlSkip[p] = Date.now() + 15000; });
+      Object.keys(urls).forEach(function (p) { if (urls[p]) downloadBlob(p, urls[p]); });
       renderList();
       renderPin();
       if (S.openSettings && S.settingsView === 'photos') { detachToastFrom($('#sheet')); renderSheet(); }
       if (S.lightbox) {
         var lm = findMsg(S.lightbox.id);
-        var u = lm && lm.photo_path && S.urls[lm.photo_path] && S.urls[lm.photo_path].url;
+        var u = lm && photoSrc(lm.photo_path);
         if (u) $('#lbImg').src = u;
       }
       // 남은 경로가 있으면 한 번 더
@@ -950,8 +987,19 @@
   function openLightbox(id) {
     var m = findMsg(id); if (!m) return;
     var path = m.photo_path;
-    var url = m.previewUrl || (path && S.urls[path] && S.urls[path].url) || '';
-    if (!url) { ensurePhotoUrls(); return; }
+    var url = m.previewUrl || photoSrc(path);
+    if (!url) {
+      ensurePhotoUrls(true);
+      if (S.urls[path] && !S.blobPending[path] && !S.blobUrls[path] && S.blobFail[path]) url = S.urls[path].url;
+      if (!url) {
+        // blob 준비를 잠깐 기다렸다가 다시 열어요
+        var tries = (S.lbTries || 0) + 1;
+        S.lbTries = tries;
+        if (tries <= 12) { setTimeout(function () { if (S.lbTries === tries && S.view === 'chat') openLightbox(id); }, 160); }
+        return;
+      }
+    }
+    S.lbTries = 0;
     S.lightbox = { id: m.pending ? m.tmpId : m.id, path: path };
     var img = $('#lbImg'); img.src = url; img.alt = (m.display_name || '가족') + '의 사진';
     var cap = $('#lbCap');
@@ -1199,7 +1247,7 @@
       grid = '<div class="ph-empty"><div class="pe-icon">' + SVG_PHOTO + '</div>아직 저장된 사진이 없어요.<br>사진을 보내면 여기에 모여요.</div>';
     } else {
       grid = '<div class="ph-grid">' + S.photos.map(function (p) {
-        var url = S.urls[p.photo_path] && S.urls[p.photo_path].url;
+        var url = photoSrc(p.photo_path);
         var thumb = url
           ? '<img src="' + esc(url) + '" alt="' + esc(p.display_name + '의 사진') + '" data-shact="ph-open" data-id="' + esc(p.id) + '" loading="lazy">'
           : '<div style="width:100%;height:100%;display:grid;place-items:center;font-size:11px;color:var(--text-3)">불러오는 중…</div>';
