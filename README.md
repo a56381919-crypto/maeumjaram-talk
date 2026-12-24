@@ -33,14 +33,18 @@
 ```
 index.html                 앱 껍데기 (정적 오버레이: 메뉴·확인창·라이트박스·설정 시트·토스트)
 manifest.json              PWA 매니페스트
+sw.js                      Service Worker (웹 푸시 수신 · 숫자 배지 · network-first · 알림 클릭)
 assets/app.js              앱 본체 (바닐라 JS, 빌드 없음)
 assets/styles.css          스타일 (라이트/다크 토큰)
 assets/fonts/              NanumSquareRound R/B/EB woff2
 assets/icon*.png, icon.svg 앱 아이콘
 api/_lib.js                서버리스 공용 도구 (Supabase RPC·Storage 서명/삭제/목록)
+api/_push.js               웹 푸시 발송 도우미 (web-push · VAPID · 404/410 구독 정리)
 api/auth.js                roles · signup · login · logout · me · change_password
-api/chat.js                list · send · delete · delete_photo · react · pin · photo_upload_url · photo_urls · photos
+api/chat.js                list · send(푸시 발송 · reply_to_id) · delete · delete_photo · react · pin · photo_upload_url · photo_urls · photos
+api/push.js                key · subscribe · unsubscribe · read · unread · test
 supabase/mt-schema.sql     mt_* 테이블 · RPC · RLS/권한 · 비공개 버킷 (재실행 안전)
+supabase/mt-migration-v2-push.sql  v2 마이그레이션: last_read_message_id · mt_push_subscriptions · 푸시/읽음 RPC · reply_to_id (재실행 안전)
 ```
 
 ### 보안
@@ -48,7 +52,7 @@ supabase/mt-schema.sql     mt_* 테이블 · RPC · RLS/권한 · 비공개 버�
 - 모든 테이블은 RLS 켜짐 + `anon`/`authenticated` 권한 회수, `service_role` 만 접근. 클라이언트는 Supabase 에 직접 붙지 않고 Vercel 함수(`/api/*`)만 호출.
 - 모든 RPC 는 `security definer`, `service_role` 에만 execute. 세션 토큰은 SHA-256 해시로만 조회, 비밀번호는 pgcrypto bcrypt.
 - 비공개 버킷 `mt-chat-photos`(5MB, image/jpeg) — 사진 보기는 6시간 서명 URL 로만.
-- Vercel 환경변수: `SUPABASE_URL` (`https://nwvnwhucpfjuplectnij.supabase.co`), `SUPABASE_SERVICE_ROLE_KEY` (Supabase service_role 키 — 서버에만).
+- Vercel 환경변수: `SUPABASE_URL` (`https://nwvnwhucpfjuplectnij.supabase.co`), `SUPABASE_SERVICE_ROLE_KEY` (Supabase service_role 키 — 서버에만), `VAPID_PUBLIC_KEY` · `VAPID_PRIVATE_KEY`(암호화) · `VAPID_SUBJECT` (웹 푸시 서명 키 — 개인키는 Vercel 에만 있고 저장소·로그에 없음).
 
 ## 로컬 테스트
 
@@ -79,6 +83,24 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 - 검증: `work/maeumjaram-talk/test_composer.py` **95/95 통과**(회귀), `work/maeumjaram-talk/test_kb_lastmsg.py` **96/96 통과** — 키보드 열림(vv 844→500, offsetTop 0→90) 직후 마지막 메시지·반응 줄·시각 줄의 `bottom <= composer.top - 4px`, 여러 줄 확장·blur 복귀·열림/닫힘 5회 반복·위로 스크롤 뒤 입력창 클릭에서도 동일
 - 스크린샷: `screenshots/mt-keyboard-last-msg.png` (390×500 키보드 영역)
 
+## 웹 푸시 알림 · 홈 화면 숫자 배지 (2026-12-24)
+
+- `sw.js`: install/activate 즉시 최신으로, 정적 파일은 **network-first**(`cache: 'no-store'` 로 먼저 네트워크, 오프라인일 때만 캐시 대체), `/api/*` 는 가로채지 않음.
+- `push` 수신: JSON payload(`title`·`body`·`unreadCount`·`tag`·`url`) → `showNotification(title, { body, icon: '/assets/icon-192.png', badge: '/assets/icon-192.png', tag, data: { url } })` + `navigator.setAppBadge(unreadCount)` / `clearAppBadge()`.
+- `notificationclick`: 알림 닫고 열린 앱 창이 있으면 focus(없으면 `/` 열기).
+- `mt_members.last_read_message_id`(읽음 위치) + `mt_push_subscriptions`(기기별 구독, endpoint 유일, RLS·service_role 전용) + RPC `mt_mark_read`·`mt_unread_count`·`mt_save_push_sub`·`mt_delete_push_sub`·`mt_list_push_targets`·`mt_prune_push_sub`(만료 정리) · `mt_unread_for`. 안 읽은 개수 = 내가 보낸 메시지·삭제된 메시지를 뺀 `id > last_read_message_id`.
+- 새 메시지 저장 성공 시(`/api/chat` send, 글·사진 모두) 보낸 사람을 뺀 가족 구독으로 발송: `{ title: '마음자람 톡', body: '{보낸사람}: {미리보기 또는 📷 사진}', unreadCount: 받는 사람별 실제 안 읽은 개수, tag: 'mt-message', url: '/' }`. HTTP 404/410 구독은 `mt_prune_push_sub` 로 삭제, 발송 실패는 메시지 전송에 영향 없음(`Promise.allSettled` 로 함수 종료 전 완료).
+- `/api/push`: `GET?action=key`(VAPID 공개키) · `subscribe` · `unsubscribe` · `read` · `unread` · `test`(본인 기기 테스트 알림).
+- 설정 시트 → **알림**: `새 메시지 알림` (`알림 켜기` / `켜짐 · 끄기` + `테스트 알림 보내기`), 상태별 안내(아이폰 일반 탭 미지원 / 권한 거부 / 켜짐 / 꺼짐).
+- 읽음·배지: 앱 열기 · 탭 복귀 · `focus` · 새 메시지 자동 갱신(화면이 보일 때) → `read` + `clearAppBadge()` + 열린 알림 닫기. 숨김 탭에서는 `unread` 로 `setAppBadge(unreadCount)` 유지.
+- 로그아웃 시 이 기기 구독을 `/api/push unsubscribe` + `mt_auth_logout(p_endpoint)` 로 해제하고 배지·알림 정리.
+
+## 답장(인용) · 안드로이드 송신 버튼 1회 탭 (2026-12-24)
+
+- `mt_messages.reply_to_id bigint null references mt_messages(id) on delete set null`(재실행 안전). `mt_message_json` 이 `reply_to_id·reply_sender_name·reply_body·reply_has_photo·reply_deleted` 반환(원본 삭제 시 `reply_deleted=true` → `삭제된 메시지예요`). `mt_chat_send(..., p_reply_to_id default null)` 은 존재하는(삭제되지 않은) 원본만 허용(`bad_reply`).
+- UX: 메시지 메뉴(⋯ / 길게 누르기) → `답장` (본인·가족 메시지 모두, 삭제된 메시지 제외) → 입력창 위 미리보기 바(`{이름}에게 답장` + 원문 1줄/📷 사진 + ✕) + 입력창 자동 focus → 전송된 말풍선 맨 위 인용 블록(반투명 톤 + 왼쪽 초록 세로선). 인용 블록을 누르면 원본으로 `scrollIntoView` + 1.2초 `flash` 하이라이트. 원본이 지워지면 `원본 메시지 · 삭제된 메시지예요`.
+- 안드로이드 한 번에 전송: 송신(`#sendBtn`)·사진(`#photoBtn`) 버튼의 `pointerdown`·`mousedown` 에서 `preventDefault()` 로 textarea 포커스/키보드를 유지(레이아웃 점프 없음), 전송은 `click` 하나로만 하고 `S.sending` 가드로 중복 방지, 전송 후에도 포커스 유지. `a2b1b72`·`99bd0ef` 높이 고정 로직과 함께 동작.
+
 ## 검증 결과 (2026-12-24)
 
 - 자동 E2E(`work/maeumjaram-talk/qa.py`): **로컬 89/89 · 최종 배포본 미러 91/91 통과**, 콘솔 오류 0 · 페이지 오류 0
@@ -94,6 +116,8 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 - 배포 정적 파일 13개 SHA-256 일치(불일치 0·누락 0)
 - 실서비스(https://maeumjaram-talk.vercel.app)를 실제 브라우저로도 확인: 로그인 → 사진 2장이 blob URL 로 정상 표시(CORS 정상) → 로그아웃 후 정리된 로그인 화면
 - 검증 후 정리: `mt_members 0 · mt_sessions 0 · mt_messages 0 · mt-chat-photos 객체 0 · 공지 해제`, 임시 Supabase PAT · Vercel 토큰 · vault 시크릿 삭제. 기존 `studies` · `study_*` · `hy_*` 무사.
+
+- 웹 푸시·답장·안드로이드 전송 검증(2026-12-24): `test_push_node.js` **31/31**, `test_push.py` **46/46**, `test_reply.py` **29/29**, 회귀 `test_composer.py` **95/95** · `test_kb_lastmsg.py` **96/96** 통과. 스크린샷 `mt-push-settings.png`(390 설정 알림 섹션)·`mt-reply.png`(390 답장 미리보기 바 + 인용 블록).
 
 ### 스크린샷 (`screenshots/`)
 

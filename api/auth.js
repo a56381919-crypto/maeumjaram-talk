@@ -25,7 +25,11 @@ module.exports = L.handle(async function (body) {
     return await L.rpc('mt_auth_login', { p_username: username, p_password: password });
   }
   if (action === 'logout') {
-    if (token) await L.rpc('mt_auth_logout', { p_token: token });
+    if (token) {
+      // 이 기기의 푸시 구독도 함께 해제한다(다른 계정으로 로그인했을 때 알림이 섞이지 않도록)
+      const endpoint = L.str(body.endpoint).slice(0, 1024);
+      await L.rpc('mt_auth_logout', { p_token: token, p_endpoint: endpoint || null });
+    }
     return { ok: true };
   }
   if (action === 'me') {

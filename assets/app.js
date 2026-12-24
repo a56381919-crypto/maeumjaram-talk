@@ -4,6 +4,7 @@
 
   var TOKEN_KEY = 'mt.token.v1';
   var THEME_KEY = 'mt.theme.v1';
+  var PUSH_EP_KEY = 'mt.push.endpoint.v1';
   var POLL_MS = 3500;
 
   var EMOJIS = ['❤️', '👍', '😊', '😂', '🎉'];
@@ -24,6 +25,7 @@
   var SVG_PHOTO = '<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="15" rx="3"/><circle cx="8.6" cy="9.6" r="1.5"/><path d="M4 17l4.8-4.6a1.5 1.5 0 0 1 2 0l2.7 2.5 2-1.8a1.5 1.5 0 0 1 2 0L20 15.6"/></svg>';
   var SVG_CHEV = '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg>';
   var SVG_TRASH_SM = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6.5h16"/><path d="M9 6.5V4.6h6v1.9"/><path d="M6.5 6.5l.9 12.2A1.6 1.6 0 0 0 9 20.2h6a1.6 1.6 0 0 0 1.6-1.5l.9-12.2"/><path d="M10 10.5v6M14 10.5v6"/></svg>';
+  var SVG_BELL = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 10a6 6 0 0 1 12 0c0 4 1.6 5.5 2.2 6.2a.6.6 0 0 1-.45 1H4.25a.6.6 0 0 1-.45-1C4.4 15.5 6 14 6 10z"/><path d="M10 20.2a2.2 2.2 0 0 0 4 0"/></svg>';
 
   var S = {
     view: 'boot',
@@ -61,6 +63,8 @@
     sending: false,
     compressing: false,
     draftPhoto: null,
+    replyTo: null,
+    flashTimer: null,
     needScrollBottom: true,
     stickBottom: true,
     kbScrollUntil: 0,
@@ -69,7 +73,13 @@
     reactChain: {},
     longPress: { timer: null, fired: false, x: 0, y: 0 },
     confirmCb: null,
-    toastTimer: null
+    toastTimer: null,
+    pushReady: false,
+    pushPublicKey: '',
+    pushBusy: false,
+    pushConfigured: false,
+    unreadCount: 0,
+    lastReadSent: null
   };
 
   /* ───────────── 작은 도우미 ───────────── */
@@ -149,6 +159,195 @@
     return d;
   }
   function apiError(code) { var e = new Error(code || 'failed'); e.code = code || 'failed'; return e; }
+
+  /* ───────────── 웹 푸시 알림 · 숫자 배지 ───────────── */
+  function pushSupported() {
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window) || typeof Notification === 'undefined') return false;
+      var ua = navigator.userAgent || '';
+      var ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      // 아이폰은 홈 화면에 추가한 앱(standalone)에서만 웹 푸시와 숫자 배지가 켜진다
+      if (ios && navigator.standalone !== true) return false;
+      return true;
+    } catch (e) { return false; }
+  }
+  function pushPermission() {
+    try { return (typeof Notification !== 'undefined' && Notification.permission) || 'default'; } catch (e) { return 'default'; }
+  }
+  function pushGuidance() {
+    if (!pushSupported()) return '아이폰은 공유 → 홈 화면에 추가한 앱에서 열면 알림과 숫자 배지가 켜져요.';
+    if (pushPermission() === 'denied') return '기기 설정 → 알림에서 마음자람 톡 알림을 허용해 주세요.';
+    if (S.pushReady) return '앱이 닫혀 있어도 새 메시지 알림과 아이콘 숫자 배지가 떠요.';
+    return '새 메시지가 오면 알림과 홈 화면 아이콘 숫자 배지로 알려 드려요.';
+  }
+  function pushState() {
+    if (!pushSupported()) return 'unsupported';
+    if (pushPermission() === 'denied') return 'denied';
+    if (S.pushReady) return 'on';
+    return 'off';
+  }
+  function urlBase64ToUint8Array(base64String) {
+    var padding = '='.repeat((4 - base64String.length % 4) % 4);
+    var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    var raw = atob(base64);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function setAppBadgeSafe(n) {
+    try {
+      if (n > 0) { if (typeof navigator.setAppBadge === 'function') navigator.setAppBadge(n); }
+      else if (typeof navigator.clearAppBadge === 'function') navigator.clearAppBadge();
+    } catch (e) {}
+  }
+  function clearAppBadgeSafe() {
+    try { if (typeof navigator.clearAppBadge === 'function') navigator.clearAppBadge(); } catch (e) {}
+  }
+  async function swRegistration() {
+    if (!('serviceWorker' in navigator)) return null;
+    try { return await navigator.serviceWorker.ready; } catch (e) { return null; }
+  }
+  function closePushNotifications() {
+    try {
+      if (!('serviceWorker' in navigator) || !navigator.serviceWorker.getRegistration) return;
+      navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (!reg || !reg.getNotifications) return;
+        reg.getNotifications().then(function (list) {
+          (list || []).forEach(function (n) { try { n.close(); } catch (e) {} });
+        }).catch(function () {});
+      }).catch(function () {});
+    } catch (e) {}
+  }
+  async function registerSW() {
+    if (!('serviceWorker' in navigator)) return null;
+    try { return await navigator.serviceWorker.register('/sw.js', { scope: '/' }); } catch (e) { return null; }
+  }
+  async function fetchPushKey() {
+    try {
+      var res = await api('/api/push', { action: 'key' });
+      if (res && res.ok) { S.pushPublicKey = res.publicKey || ''; S.pushConfigured = !!res.enabled; }
+    } catch (e) {}
+    return S.pushPublicKey;
+  }
+  async function refreshPushState(quiet) {
+    if (!S.token) return;
+    if (pushSupported()) {
+      try {
+        var reg = await swRegistration();
+        var sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+        S.pushReady = !!(sub && pushPermission() === 'granted');
+        if (sub && sub.endpoint) { try { localStorage.setItem(PUSH_EP_KEY, sub.endpoint); } catch (e) {} }
+      } catch (e) { S.pushReady = false; }
+    } else {
+      S.pushReady = false;
+    }
+    if (!quiet && S.openSettings) { detachToastFrom($('#sheet')); renderSheet(); }
+  }
+  var markingRead = false;
+  async function markReadAndClear(lastId) {
+    if (!S.token || S.view !== 'chat' || document.hidden) return;
+    if (markingRead) return;
+    markingRead = true;
+    try {
+      var last = lastId;
+      if (last == null) last = S.messages.length ? Number(S.messages[S.messages.length - 1].id) : null;
+      var res = await api('/api/push', { action: 'read', token: S.token, last_id: last });
+      if (res && res.ok) S.unreadCount = Number(res.unread_count) || 0;
+      else if (res && res.code === 'unauthorized') handleUnauthorized();
+    } catch (e) {}
+    markingRead = false;
+    // 읽음 처리와 함께 홈 화면 숫자 배지·열린 알림을 지운다
+    clearAppBadgeSafe();
+    closePushNotifications();
+  }
+  async function syncHiddenBadge() {
+    if (!S.token || S.view !== 'chat') return;
+    try {
+      var res = await api('/api/push', { action: 'unread', token: S.token });
+      if (res && res.ok) {
+        S.unreadCount = Number(res.unread_count) || 0;
+        // 숨김 상태에서는 배지를 지우지 않고 안 읽은 개수로 유지한다
+        if (S.unreadCount > 0) setAppBadgeSafe(S.unreadCount);
+      }
+    } catch (e) {}
+  }
+  async function enablePush() {
+    if (S.pushBusy) return;
+    if (!pushSupported()) { toast('홈 화면에 추가한 앱에서 열면 알림을 켤 수 있어요.'); return; }
+    S.pushBusy = true;
+    if (S.openSettings) { detachToastFrom($('#sheet')); renderSheet(); }
+    try {
+      var perm = pushPermission();
+      if (perm === 'denied') { toast('기기 설정 → 알림에서 마음자람 톡 알림을 허용해 주세요.'); return; }
+      if (perm === 'default') perm = await Notification.requestPermission();
+      if (perm !== 'granted') { toast('알림 권한을 허용해야 새 메시지를 알려 드릴 수 있어요.'); return; }
+      var key = S.pushPublicKey || await fetchPushKey();
+      if (!key) { toast('알림 서버 설정을 불러오지 못했어요. 잠시 후 다시 시도해 주세요.', 'err'); return; }
+      var reg = await swRegistration();
+      if (!reg || !reg.pushManager) { toast('알림을 준비하지 못했어요. 잠시 후 다시 시도해 주세요.', 'err'); return; }
+      var sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(key) });
+      var json = typeof sub.toJSON === 'function' ? sub.toJSON() : { endpoint: sub.endpoint, keys: {} };
+      var keys = (json && json.keys) || {};
+      var res = await api('/api/push', {
+        action: 'subscribe', token: S.token, endpoint: sub.endpoint,
+        p256dh: keys.p256dh || '', auth: keys.auth || '', subscription: json
+      });
+      if (!res || !res.ok) {
+        try { await sub.unsubscribe(); } catch (e) {}
+        throw apiError((res && res.code) || 'subscribe_failed');
+      }
+      try { localStorage.setItem(PUSH_EP_KEY, sub.endpoint); } catch (e) {}
+      S.pushReady = true;
+      toast('새 메시지 알림을 켰어요.');
+      clearAppBadgeSafe();
+      closePushNotifications();
+      markReadAndClear();
+    } catch (err) {
+      if (err && err.name === 'NotAllowedError') toast('알림 권한을 허용해야 새 메시지를 알려 드릴 수 있어요.');
+      else if (err && err.code === 'unauthorized') handleUnauthorized();
+      else toast('알림을 켜지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+    } finally {
+      S.pushBusy = false;
+      if (S.openSettings) { detachToastFrom($('#sheet')); renderSheet(); }
+    }
+  }
+  async function disablePush() {
+    if (S.pushBusy) return;
+    S.pushBusy = true;
+    if (S.openSettings) { detachToastFrom($('#sheet')); renderSheet(); }
+    try {
+      var endpoint = '';
+      try { endpoint = localStorage.getItem(PUSH_EP_KEY) || ''; } catch (e) {}
+      var reg = await swRegistration();
+      var sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+      if (sub && sub.endpoint) endpoint = sub.endpoint;
+      if (endpoint) { try { await api('/api/push', { action: 'unsubscribe', token: S.token, endpoint: endpoint }); } catch (e) {} }
+      if (sub) { try { await sub.unsubscribe(); } catch (e) {} }
+      try { localStorage.removeItem(PUSH_EP_KEY); } catch (e) {}
+      S.pushReady = false;
+      clearAppBadgeSafe();
+      closePushNotifications();
+      toast('새 메시지 알림을 껐어요.');
+    } catch (e) {
+      toast('알림을 끄지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+    } finally {
+      S.pushBusy = false;
+      if (S.openSettings) { detachToastFrom($('#sheet')); renderSheet(); }
+    }
+  }
+  async function sendTestPush() {
+    if (S.pushBusy) return;
+    if (!S.pushReady) { toast('알림을 먼저 켜 주세요.'); return; }
+    S.pushBusy = true;
+    try {
+      var res = await api('/api/push', { action: 'test', token: S.token });
+      if (res && res.ok && (Number(res.sent) || 0) > 0) toast('테스트 알림을 보냈어요.');
+      else if (res && res.ok && res.none) toast('알림을 먼저 켜 주세요.');
+      else toast('테스트 알림을 보내지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+    } catch (e) { toast('테스트 알림을 보내지 못했어요. 잠시 후 다시 시도해 주세요.', 'err'); }
+    finally { S.pushBusy = false; }
+  }
 
   function topDialog() {
     var order = ['#confirmDlg', '#lightboxDlg', '#sheet'];
@@ -271,6 +470,7 @@
     try { S.theme = localStorage.getItem(THEME_KEY) || 'system'; } catch (e) { S.theme = 'system'; }
     try { S.token = localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { S.token = ''; }
     applyTheme(); syncVH();
+    registerSW();
     try {
       var res = await api('/api/auth', { action: 'roles' });
       if (res.ok) S.roles = res.roles || [];
@@ -447,6 +647,7 @@
     S.openSettings = false;
     S.settingsView = 'main';
     S.draftPhoto = null;
+    S.replyTo = null;
     S.reactSeq = {};
     S.reactChain = {};
     S.needScrollBottom = true;
@@ -456,12 +657,14 @@
     renderChatSkeleton();
     bindChat();
     refresh(true);
+    refreshPushState(true);
     startPolling();
   }
   function resetChatState() {
     S.messages = []; S.members = []; S.pinned = null; S.pending = []; S.photos = [];
     S.photoTotal = { count: 0, bytes: 0 }; S.urls = {}; S.blobUrls = {}; S.blobPending = {}; S.blobFail = {}; S.hash = ''; S.searchOpen = false; S.query = '';
     S.draftPhoto = null; S.menuId = null; S.lightbox = null; S.openSettings = false; S.settingsView = 'main';
+    S.lastReadSent = null; S.unreadCount = 0; S.replyTo = null; S.flashTimer = null;
   }
   function renderChatSkeleton() {
     var me = S.me || { role: 'mom', avatar_color: '#6FC2A0' };
@@ -491,6 +694,7 @@
         '<button class="jump-btn" id="jumpBtn" type="button" hidden>새 메시지 ↓</button>' +
         '<footer class="composer">' +
           '<div id="draftPhoto"></div>' +
+          '<div id="replyBar"></div>' +
           '<div class="composer-row">' +
             '<button class="icon-btn" id="photoBtn" type="button" aria-label="사진 보내기" title="사진 보내기">' + SVG_CAMERA + '</button>' +
             '<input id="fileInput" type="file" accept="image/*" hidden>' +
@@ -529,6 +733,14 @@
       S.kbScrollUntil = Date.now() + 900;
       pinBottom();
     });
+    /* 안드로이드 Chrome에서 입력창 포커스 중 송신 버튼을 한 번에 누를 수 있게:
+       pointerdown·mousedown 에서 기본 동작(포커스 이동 → 키보드 내려감 → 레이아웃 점프)을 막는다.
+       전송은 click 하나로만 처리하고 sendCurrent 의 sending 가드로 중복을 막는다. */
+    [sendBtn, photoBtn].forEach(function (btn) {
+      if (!btn) return;
+      btn.addEventListener('pointerdown', function (ev) { ev.preventDefault(); }, { passive: false });
+      btn.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+    });
     sendBtn.addEventListener('click', sendCurrent);
     sc.addEventListener('scroll', function () {
       S.stickBottom = isNearBottom();
@@ -553,6 +765,9 @@
     });
     $('#draftPhoto').addEventListener('click', function (ev) {
       if (ev.target.closest('#draftX')) clearDraftPhoto();
+    });
+    $('#replyBar').addEventListener('click', function (ev) {
+      if (ev.target.closest('#replyCancel')) cancelReply();
     });
     updateSendBtn();
   }
@@ -593,6 +808,13 @@
         ensurePhotoUrls();
         if (S.lightbox) { var lm = findMsg(S.lightbox.id); if (!lm || lm.deleted || !lm.photo_path) closeLightbox(); }
         if (S.menuId != null && !findMsg(S.menuId)) closeMenu();
+        // 화면이 보이면 새 메시지까지 읽음 처리 + 숫자 배지·알림 지우기,
+        // 숨김 상태면 배지를 안 읽은 개수로 유지한다
+        if (!document.hidden) {
+          if (initial || newLast !== S.lastReadSent) { S.lastReadSent = newLast; markReadAndClear(newLast); }
+        } else {
+          syncHiddenBadge();
+        }
       } else if (initial) {
         renderList();
       }
@@ -725,6 +947,70 @@
     }).join('');
     return '<div class="reactions">' + html + '</div>';
   }
+  /* ───────────── 답장(인용) ───────────── */
+  function replyPreviewText(body, hasPhoto, deleted) {
+    if (deleted) return '삭제된 메시지예요';
+    var t = String(body || '').replace(/\s+/g, ' ').trim();
+    if (hasPhoto) return t ? '📷 ' + t : '📷 사진';
+    return t || '메시지';
+  }
+  function replyQuoteHTML(m) {
+    if (!m || m.deleted) return '';
+    if (m.reply_to_id == null && !m.reply_deleted) return '';
+    var deleted = !!m.reply_deleted;
+    var who = deleted ? '원본 메시지' : (m.reply_sender_name || '가족');
+    var txt = deleted ? '삭제된 메시지예요' : replyPreviewText(m.reply_body, m.reply_has_photo, false);
+    return '<button type="button" class="reply-quote' + (deleted ? ' is-deleted' : '') + '" data-act="quote" data-reply="' + esc(m.reply_to_id == null ? '' : m.reply_to_id) + '" title="원본 메시지로 이동">' +
+      '<span class="rq-who">' + esc(who) + '</span>' +
+      '<span class="rq-text">' + esc(txt) + '</span></button>';
+  }
+  function startReply(id) {
+    var m = findMsg(id);
+    if (!m || m.deleted) return;
+    S.replyTo = {
+      id: m.id, display_name: m.display_name || '가족', role: m.role,
+      body: m.body || '', photo_path: m.photo_path || null
+    };
+    renderReplyBar();
+    var ta = $('#msgInput');
+    if (ta) { try { ta.focus(); } catch (e) {} }
+    if (S.stickBottom) scrollBottom();
+  }
+  function cancelReply() {
+    S.replyTo = null;
+    renderReplyBar();
+  }
+  function renderReplyBar() {
+    var box = $('#replyBar'); if (!box) return;
+    var distBefore = distFromBottom();
+    var r = S.replyTo;
+    if (!r) { box.innerHTML = ''; if (distBefore < 240) scrollBottom(); return; }
+    var txt = replyPreviewText(r.body, !!r.photo_path, false);
+    box.innerHTML = '<div class="reply-bar" data-reply-id="' + esc(r.id) + '">' +
+      '<div class="rb-info"><span class="rb-who">' + esc(r.display_name) + '에게 답장</span>' +
+      '<span class="rb-text">' + esc(txt) + '</span></div>' +
+      '<button type="button" class="rb-x" id="replyCancel" aria-label="답장 취소" title="답장 취소">✕</button></div>';
+    if (distBefore < 240) scrollBottom();
+  }
+  function scrollToMessage(id) {
+    if (id == null || id === '') return;
+    var el = document.querySelector('.msg[data-id="' + String(id) + '"]');
+    if (!el) { toast('원본 메시지를 찾을 수 없어요.'); return; }
+    try { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) { try { el.scrollIntoView(); } catch (e2) {} }
+    var flash = function () {
+      var cur = document.querySelector('.msg[data-id="' + String(id) + '"]') || el;
+      cur.classList.remove('flash');
+      void cur.offsetWidth;
+      cur.classList.add('flash');
+    };
+    flash();
+    clearTimeout(S.flashTimer);
+    S.flashTimer = setTimeout(function () {
+      var cur = document.querySelector('.msg[data-id="' + String(id) + '"]');
+      if (cur) cur.classList.remove('flash');
+    }, 1200);
+  }
+
   function msgHTML(m, q, prev) {
     var mine = !!m.mine;
     var cont = !mine && prev && !prev.deleted && !m.deleted && prev.role === m.role && dayKey(prev.created_at) === dayKey(m.created_at);
@@ -733,6 +1019,7 @@
     var avatar = mine ? '' : '<div class="avatar" style="background:' + esc(m.avatar_color || colorOf(m.role)) + '" aria-hidden="true">' + esc(initialOf(m.role)) + presenceHTML(m.role) + '</div>';
     var who = mine ? '' : '<div class="who">' + esc(m.display_name || '') + '</div>';
     var bubble;
+    var quote = replyQuoteHTML(m);
     if (m.deleted) {
       bubble = '<div class="bubble deleted">삭제된 메시지예요</div>';
     } else if (m.photo_path || m.previewUrl) {
@@ -740,12 +1027,12 @@
       var img = url
         ? '<img class="photo-img" src="' + esc(url) + '" alt="' + esc((m.display_name || '가족') + '의 사진') + '" loading="lazy">'
         : '<div class="photo-ph">사진 불러오는 중…</div>';
-      bubble = '<div class="bubble photo-bubble">' +
+      bubble = '<div class="bubble photo-bubble">' + quote +
         '<button class="photo-btn" type="button" data-act="photo" data-id="' + esc(idAttr) + '" aria-label="사진 크게 보기">' + img + '</button>' +
         (m.body ? '<div class="txt">' + bodyHTML(m.body, q) + '</div>' : '') +
         '</div>';
     } else {
-      bubble = '<div class="bubble" data-act="tapmenu" data-id="' + esc(m.id) + '">' + bodyHTML(m.body, q) + '</div>';
+      bubble = '<div class="bubble" data-act="tapmenu" data-id="' + esc(m.id) + '">' + quote + bodyHTML(m.body, q) + '</div>';
     }
     var reactions = (!m.deleted && !m.pending) ? reactionsHTML(m) : '';
     var time = m.pending ? (m.photoUploading ? '사진 올리는 중…' : '보내는 중…') : fmtTime(m.created_at);
@@ -913,6 +1200,7 @@
       var on = !!(m.reactions && m.reactions[e] && m.reactions[e].indexOf(meRole) >= 0);
       return '<button type="button" class="emoji-btn' + (on ? ' on' : '') + '" data-mact="react" data-emoji="' + esc(e) + '" role="menuitem" aria-label="반응 ' + e + '" aria-pressed="' + (on ? 'true' : 'false') + '">' + e + '</button>';
     }).join('') + '</div><div class="menu-sep"></div>';
+    html += '<button type="button" class="menu-item" data-mact="reply" role="menuitem"><span class="mi-ico">↩️</span>답장</button>';
     html += '<button type="button" class="menu-item" data-mact="pin" role="menuitem"><span class="mi-ico">📌</span>' + (isPinned ? '공지 해제' : '공지 고정') + '</button>';
     if (canPhotoDelete) {
       html += '<button type="button" class="menu-item" data-mact="delphoto" role="menuitem"><span class="mi-ico">🖼️</span>' + (m.body && m.body.trim() ? '사진만 삭제' : '사진 삭제') + '</button>';
@@ -947,6 +1235,7 @@
     var act = el.getAttribute('data-mact');
     var id = S.menuId;
     if (act === 'react') { doReact(id, el.getAttribute('data-emoji')); return; }
+    if (act === 'reply') { closeMenu(); startReply(id); return; }
     if (act === 'pin') {
       var pinnedNow = S.pinned && sameId(S.pinned.id, id);
       doPin(id, !pinnedNow);
@@ -1068,6 +1357,7 @@
       else openMenu(id, actEl);
       return;
     }
+    if (act === 'quote') { scrollToMessage(actEl.getAttribute('data-reply')); return; }
     if (act === 'photo') { openLightbox(id); return; }
     if (act === 'tapmenu') { openMenu(id, actEl.closest('.msg')); return; }
     if (act === 'chip') { doReact(id, actEl.getAttribute('data-emoji')); return; }
@@ -1218,14 +1508,22 @@
     var text = (ta.value || '').trim();
     var dp = S.draftPhoto;
     if (!text && !dp) return;
+    var wasFocused = document.activeElement === ta;
+    var reply = S.replyTo;
     S.sending = true;
-    ta.value = ''; autoGrow(); S.draftPhoto = null; renderDraftPhoto(); updateSendBtn();
+    ta.value = ''; autoGrow(); S.draftPhoto = null; renderDraftPhoto();
+    S.replyTo = null; renderReplyBar(); updateSendBtn();
     var tmp = {
       tmpId: 't' + Date.now() + Math.floor(Math.random() * 1000),
       pending: true, photoUploading: !!dp,
       mine: true, role: S.me.role, display_name: S.me.display_name, avatar_color: S.me.avatar_color,
       body: text, deleted: false, reactions: {}, created_at: new Date().toISOString(),
-      photo_path: null, previewUrl: dp ? dp.url : null, photo_w: dp ? dp.w : null, photo_h: dp ? dp.h : null
+      photo_path: null, previewUrl: dp ? dp.url : null, photo_w: dp ? dp.w : null, photo_h: dp ? dp.h : null,
+      reply_to_id: reply ? reply.id : null,
+      reply_sender_name: reply ? reply.display_name : null,
+      reply_body: reply ? reply.body : '',
+      reply_has_photo: reply ? !!reply.photo_path : false,
+      reply_deleted: false
     };
     S.pending.push(tmp);
     S.needScrollBottom = true;
@@ -1243,7 +1541,7 @@
         tmp.photo_path = photoPath;
         renderList();
       }
-      var res = await api('/api/chat', { action: 'send', token: S.token, body: text, photo_path: photoPath, photo_w: pw, photo_h: ph });
+      var res = await api('/api/chat', { action: 'send', token: S.token, body: text, photo_path: photoPath, photo_w: pw, photo_h: ph, reply_to_id: reply ? reply.id : null });
       if (!res.ok) throw apiError(res.code);
       ok = true;
       S.pending = S.pending.filter(function (x) { return x.tmpId !== tmp.tmpId; });
@@ -1259,6 +1557,7 @@
       S.pending = S.pending.filter(function (x) { return x.tmpId !== tmp.tmpId; });
       if (dp) { try { URL.revokeObjectURL(dp.url); } catch (e) {} }
       S.needScrollBottom = isNearBottom();
+      if (reply && !S.replyTo) { S.replyTo = reply; renderReplyBar(); }
       renderList();
       if (err && err.code === 'unauthorized') { handleUnauthorized(); return; }
       if (!text && dp) toast('사진을 올리지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
@@ -1270,6 +1569,10 @@
     } finally {
       S.sending = false;
       updateSendBtn();
+      /* 전송 중에도 포커스를 유지해 모바일에서 바로 이어서 칠 수 있게 */
+      if (wasFocused && ta && document.activeElement !== ta) {
+        try { ta.focus({ preventScroll: true }); } catch (e) { try { ta.focus(); } catch (e2) {} }
+      }
     }
   }
 
@@ -1297,12 +1600,37 @@
     var dlg = $('#sheet');
     if (!dlg.open) { try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } }
     refreshPhotoSummary(S.settingsView === 'photos');
+    if (S.settingsView === 'main') refreshPushState();
   }
   function closeSettings() {
     var dlg = $('#sheet');
     if (dlg && dlg.open) { try { dlg.close(); } catch (e) { dlg.removeAttribute('open'); } }
     S.openSettings = false;
     S.settingsView = 'main';
+  }
+  function pushSectionHTML() {
+    var st = pushState();
+    var hint = pushGuidance();
+    var dis = S.pushBusy ? ' disabled' : '';
+    var head = '';
+    if (st === 'on') {
+      head = '<div class="push-head"><span class="push-ico on">' + SVG_BELL + '</span>' +
+        '<div class="push-main"><span class="push-title">새 메시지 알림</span>' +
+        '<span class="push-sub">' + esc(hint) + '</span></div>' +
+        '<button class="push-off-btn" type="button" data-shact="push-off"' + dis + '>켜짐 · 끄기</button></div>' +
+        '<div class="push-actions"><button class="push-test-btn" type="button" data-shact="push-test"' + dis + '>테스트 알림 보내기</button></div>';
+    } else if (st === 'off') {
+      head = '<div class="push-head"><span class="push-ico">' + SVG_BELL + '</span>' +
+        '<div class="push-main"><span class="push-title">새 메시지 알림</span>' +
+        '<span class="push-sub">' + esc(hint) + '</span></div>' +
+        '<button class="push-on-btn" type="button" data-shact="push-on"' + dis + '>알림 켜기</button></div>';
+    } else {
+      head = '<div class="push-head"><span class="push-ico">' + SVG_BELL + '</span>' +
+        '<div class="push-main"><span class="push-title">새 메시지 알림</span>' +
+        '<span class="push-sub">' + esc(hint) + '</span></div></div>';
+    }
+    return '<div class="sec push-sec"><p class="sec-title">알림</p>' +
+      '<div class="box push-box" data-push-state="' + esc(st) + '">' + head + '</div></div>';
   }
   function settingsHTML() {
     var me = S.me;
@@ -1329,6 +1657,7 @@
         '<div class="me-card"><div class="avatar" style="background:' + esc(me.avatar_color) + '">' + esc(initialOf(me.role)) + '</div>' +
           '<div><div class="mc-name">' + esc(me.display_name) + '</div><div class="mc-user">@' + esc(me.username) + '</div></div></div>' +
         '<div class="sec"><p class="sec-title">우리 가족</p><div class="box">' + famRows + '</div></div>' +
+        pushSectionHTML() +
         '<div class="sec"><p class="sec-title">사진</p><div class="box">' +
           '<button class="row-btn" type="button" data-shact="goto-photos">' +
             '<span class="rb-ico">' + SVG_PHOTO + '</span>' +
@@ -1434,7 +1763,25 @@
     finally { var b = $('#pwBtn'); if (b) b.disabled = false; }
   }
   async function doLogout() {
-    try { await api('/api/auth', { action: 'logout', token: S.token }); } catch (e) {}
+    // 이 기기의 푸시 구독을 먼저 해제한다 — 다른 가족 계정으로 로그인해도 이전 계정 알림이 섞이지 않게
+    var endpoint = '';
+    try { endpoint = localStorage.getItem(PUSH_EP_KEY) || ''; } catch (e) {}
+    try {
+      if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistration) {
+        var reg = await navigator.serviceWorker.getRegistration();
+        var sub = reg && reg.pushManager ? await reg.pushManager.getSubscription() : null;
+        if (sub) {
+          if (sub.endpoint) endpoint = sub.endpoint;
+          try { await sub.unsubscribe(); } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    if (endpoint && S.token) { try { await api('/api/push', { action: 'unsubscribe', token: S.token, endpoint: endpoint }); } catch (e) {} }
+    try { await api('/api/auth', { action: 'logout', token: S.token, endpoint: endpoint || '' }); } catch (e) {}
+    try { localStorage.removeItem(PUSH_EP_KEY); } catch (e) {}
+    S.pushReady = false; S.pushBusy = false; S.unreadCount = 0; S.lastReadSent = null;
+    clearAppBadgeSafe();
+    closePushNotifications();
     S.token = '';
     S.me = null;
     try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
@@ -1500,6 +1847,9 @@
       else if (act === 'back') { S.settingsView = 'main'; renderSheet(); }
       else if (act === 'goto-photos') { S.settingsView = 'photos'; renderSheet(); refreshPhotoSummary(true); }
       else if (act === 'theme') setTheme(el.getAttribute('data-v'));
+      else if (act === 'push-on') enablePush();
+      else if (act === 'push-off') disablePush();
+      else if (act === 'push-test') sendTestPush();
       else if (act === 'logout') { closeSettings(); doLogout(); }
       else if (act === 'ph-del') confirmDeletePhoto(el.getAttribute('data-id'));
       else if (act === 'ph-open') {
@@ -1537,7 +1887,15 @@
       window.visualViewport.addEventListener('scroll', syncVH);
     }
     document.addEventListener('visibilitychange', function () {
-      if (!document.hidden && S.view === 'chat' && S.token) refresh(false);
+      if (!document.hidden && S.view === 'chat' && S.token) {
+        refresh(false);
+        markReadAndClear();
+      } else if (document.hidden && S.view === 'chat' && S.token) {
+        syncHiddenBadge();
+      }
+    });
+    window.addEventListener('focus', function () {
+      if (!document.hidden && S.view === 'chat' && S.token) markReadAndClear();
     });
     try {
       window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', function () {

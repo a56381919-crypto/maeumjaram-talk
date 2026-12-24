@@ -5,6 +5,7 @@
 
 const crypto = require('crypto');
 const L = require('./_lib.js');
+const P = require('./_push.js');
 
 const PHOTO_PATH_RE = /^mt-[0-9a-f-]{36}-[a-z0-9]{4,24}\.jpg$/;
 
@@ -39,7 +40,21 @@ module.exports = L.handle(async function (body) {
       if (Number.isFinite(w) && w > 0) args.p_photo_w = Math.round(w);
       if (Number.isFinite(h) && h > 0) args.p_photo_h = Math.round(h);
     }
-    return await L.rpc('mt_chat_send', args);
+    // 답장(인용): 원본 메시지 id (없으면 null)
+    const replyRaw = body.reply_to_id;
+    if (replyRaw != null && replyRaw !== '') {
+      const rn = Number(replyRaw);
+      if (Number.isFinite(rn) && rn > 0 && Math.floor(rn) === rn) args.p_reply_to_id = rn;
+    }
+    const out = await L.rpc('mt_chat_send', args);
+    // 저장에 성공한 새 메시지는 보낸 사람을 뺀 가족 기기로 푸시한다.
+    // 푸시 발송 실패는 메시지 전송 결과에 영향을 주지 않는다.
+    if (out && out.ok && out.message) {
+      try {
+        await P.notifyNewMessage(token, out.message);
+      } catch (e) { /* 푸시 실패는 조용히 넘어간다 */ }
+    }
+    return out;
   }
 
   if (action === 'delete') {
