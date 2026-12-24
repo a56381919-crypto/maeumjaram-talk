@@ -264,7 +264,13 @@ begin
     into v_paths
     from public.mt_messages
    where photo_path is not null;
-  delete from public.mt_messages;
+  -- 자기 참조 FK(reply_to_id → mt_messages.id)를 먼저 끊는다.
+  update public.mt_messages
+     set reply_to_id = null
+   where reply_to_id is not null;
+  -- PostgREST(pg_safeupdate)는 WHERE 절 없는 DELETE 를 거부한다("DELETE requires a WHERE clause").
+  delete from public.mt_messages
+   where id is not null;
   get diagnostics v_n = row_count;
   update public.mt_settings
      set pinned_message_id = null, pinned_by_role = null, pinned_at = null, updated_at = now()

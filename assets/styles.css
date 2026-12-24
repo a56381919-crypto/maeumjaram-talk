@@ -353,12 +353,12 @@ html.kb-open #app {
 .top-btn.on { background: var(--brand-soft); color: var(--brand-dark); }
 
 .avatar-btn {
-  width: 36px; height: 36px;
+  width: 40px; height: 40px;
   border: 2px solid var(--surface);
   border-radius: 50%;
   display: grid; place-items: center;
   font-weight: 800;
-  font-size: 14px;
+  font-size: 15px;
   color: var(--avatar-text, #10362a);
   box-shadow: 0 0 0 1.5px var(--line);
   margin-left: 2px;
@@ -546,11 +546,11 @@ html.kb-open #app {
 }
 .msg.mine { flex-direction: row-reverse; }
 .msg .avatar {
-  width: 34px; height: 34px;
+  width: 40px; height: 40px;
   border-radius: 50%;
   flex-shrink: 0;
   display: grid; place-items: center;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 800;
   color: #10362a;
   position: relative;
@@ -1066,7 +1066,7 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
   border: 1px solid var(--line-soft);
   margin-bottom: 14px;
 }
-.me-card .avatar { width: 50px; height: 50px; font-size: 20px; }
+.me-card .avatar { width: 80px; height: 80px; font-size: 30px; }
 .me-card .mc-name { font-size: 17px; font-weight: 800; }
 .me-card .mc-user { font-size: 12.5px; color: var(--text-2); margin-top: 1px; }
 
@@ -1085,9 +1085,9 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
   padding: 4px 12px;
   overflow: hidden;
 }
-.fam-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+.fam-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
 .fam-row + .fam-row { border-top: 1px solid var(--line-soft); }
-.fam-row .avatar { width: 34px; height: 34px; font-size: 14px; position: relative; }
+.fam-row .avatar { width: 42px; height: 42px; font-size: 17px; position: relative; }
 .fam-row .avatar.ghost { background: var(--line-soft) !important; color: var(--text-3); }
 .fam-info { flex: 1; min-width: 0; }
 .fam-name { font-size: 14.5px; font-weight: 700; display: flex; align-items: center; gap: 5px; }
@@ -1291,7 +1291,7 @@ dialog#sheet[open] { display: flex; flex-direction: column; }
 /* 내 프로필 · 단톡방 이름 · 화면 / 배경색 (설정 시트) */
 .prof-box { padding: 4px 12px 8px; }
 .prof-card { margin: 8px 0 2px; padding: 10px 12px; gap: 10px; background: linear-gradient(135deg, var(--brand-softer), var(--surface)); }
-.prof-card .avatar { width: 54px; height: 54px; font-size: 21px; }
+.prof-card .avatar { width: 80px; height: 80px; font-size: 30px; }
 .prof-card .mc-main { flex: 1; min-width: 0; }
 .prof-card .mc-name { font-size: 16.5px; font-weight: 800; line-height: 1.2; overflow-wrap: anywhere; }
 .prof-card .mc-user { font-size: 12px; color: var(--text-2); margin-top: 2px; }
@@ -1628,6 +1628,8 @@ dialog.calendar-dlg[open] { display: flex; flex-direction: column; }
 .cal-form-title { font-size: 13px; font-weight: 800; color: var(--brand-dark); margin: 0 2px 2px; }
 .cal-form .field { margin-top: 8px; }
 .cal-form .field label { font-size: 12px; margin-bottom: 4px; }
+.cal-form .field { display: flex; flex-direction: column; min-width: 0; }
+.cal-form .field label { flex: none; }
 .cal-form .field input, .cal-form .field textarea {
   width: 100%;
   min-width: 0;
@@ -1641,23 +1643,65 @@ dialog.calendar-dlg[open] { display: flex; flex-direction: column; }
 }
 .cal-form .field textarea { resize: vertical; line-height: 1.45; display: block; }
 .cal-form .field input:focus, .cal-form .field textarea:focus { border-color: var(--accent); }
+/* 날짜·시간 입력칸 — iOS Safari는 date/time input에 content-box와 넓은 고유 최소 너비를 강제해
+   좁은 화면에서 칸이 붙거나 겹친다. appearance를 끄고 border-box·100% 폭·min-width:0으로
+   자기 칸 폭에 꼭 맞춘다. (overflow: hidden 없이 label 안에서 깔끔히 자기 폭만 쓴다) */
+.cal-form .field input[type="date"],
+.cal-form .field input[type="time"] {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  font-size: 16px;
+  line-height: 1.25;
+  text-align: left;
+  align-self: stretch;
+}
+.cal-form .field input[type="date"]::-webkit-date-and-time-value,
+.cal-form .field input[type="time"]::-webkit-date-and-time-value {
+  text-align: left;
+  min-height: 1.25em;
+}
+.cal-form .field input[type="date"]::-webkit-calendar-picker-indicator,
+.cal-form .field input[type="time"]::-webkit-calendar-picker-indicator {
+  margin-left: auto;
+  flex: none;
+}
+/* iOS Safari가 content-box를 강제하는 경우에도 폭이 넘치지 않게(flex column의 stretch로 외부 폭을 맞춤) */
+@supports (-webkit-touch-callout: none) {
+  .cal-form .field input[type="date"],
+  .cal-form .field input[type="time"] { width: auto; }
+}
+/* 날짜·시작·종료 시간 배치: 휴대폰(480px 미만, 320·360·390·430 전부)은 세로 1열 스택(gap 12px),
+   480px 이상(태블릿·데스크톱)은 날짜 1행 전체 + 시작/종료 2열(gap 12px) */
+.cal-when {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-top: 8px;
+  min-width: 0;
+}
+.cal-when .field { margin-top: 0; min-width: 0; }
 .cal-time-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
   align-items: start;
+  min-width: 0;
 }
 .cal-time-row .field { min-width: 0; }
-.cal-time-row .field input {
-  padding: 8px 6px;
-  font-size: 14px;
-  text-align: center;
+@media (min-width: 480px) {
+  .cal-time-row { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 }
 .cal-form-btns { display: flex; gap: 8px; margin-top: 10px; }
 .cal-form-btns .mini-btn { padding: 9px 14px; flex-shrink: 0; }
 .cal-form-btns .btn-primary { flex: 1; margin-top: 0; padding: 10px 12px; font-size: 14px; }
 @media (max-width: 360px) {
-  .cal-time-row { grid-template-columns: minmax(0, 1fr); }
   .cal-body { padding-left: 9px; padding-right: 9px; }
   .cal-cell { min-height: 40px; font-size: 12.5px; }
 }
@@ -1693,10 +1737,10 @@ dialog.calendar-dlg[open] { display: flex; flex-direction: column; }
   .top-titles h1 { font-size: 17px; }
   .top-logo { width: 30px; height: 30px; }
   .top-btn { width: 36px; height: 36px; }
-  .avatar-btn { width: 33px; height: 33px; font-size: 13px; }
+  .avatar-btn { width: 38px; height: 38px; font-size: 14px; }
   .msg-scroll { padding: 10px 8px 20px; }
   .msg-col { max-width: calc(100% - 84px); }
-  .msg .avatar { width: 30px; height: 30px; font-size: 13px; }
+  .msg .avatar { width: 36px; height: 36px; font-size: 15px; }
   .composer { padding-left: 7px; padding-right: 7px; }
   .icon-btn { width: 38px; height: 38px; }
   #msgInput { padding: 9px 11px; }

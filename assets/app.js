@@ -2441,10 +2441,12 @@
       formHTML = '<form id="calForm" class="cal-form" novalidate>' +
         '<div class="cal-form-title" id="calFormTitle">' + (S.calEditing != null ? '일정 수정' : '일정 추가') + '</div>' +
         '<div class="field"><label for="calTitleInput">제목</label><input id="calTitleInput" maxlength="60" autocomplete="off" placeholder="예: 할머니 생신" value="' + esc(dr.title || '') + '"></div>' +
-        '<div class="field"><label for="calDateInput">날짜</label><input id="calDateInput" type="date" value="' + esc(dr.date || S.calSelected) + '"></div>' +
-        '<div class="cal-time-row">' +
-          '<div class="field"><label for="calStartInput">시작 시간</label><input id="calStartInput" type="time" value="' + esc(dr.start || '') + '"></div>' +
-          '<div class="field"><label for="calEndInput">종료 시간</label><input id="calEndInput" type="time" value="' + esc(dr.end || '') + '"></div>' +
+        '<div class="cal-when">' +
+          '<div class="field"><label for="calDateInput">날짜</label><input id="calDateInput" type="date" value="' + esc(dr.date || S.calSelected) + '"></div>' +
+          '<div class="cal-time-row">' +
+            '<div class="field"><label for="calStartInput">시작 시간</label><input id="calStartInput" type="time" value="' + esc(dr.start || '') + '"></div>' +
+            '<div class="field"><label for="calEndInput">종료 시간</label><input id="calEndInput" type="time" value="' + esc(dr.end || '') + '"></div>' +
+          '</div>' +
         '</div>' +
         '<div class="field"><label for="calMemoInput">메모</label><textarea id="calMemoInput" rows="2" maxlength="300" placeholder="챙길 것, 장소 등 (선택)">' + esc(dr.memo || '') + '</textarea></div>' +
         '<p class="form-msg" id="calMsg" role="alert"></p>' +
