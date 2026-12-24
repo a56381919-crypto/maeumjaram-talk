@@ -1,0 +1,5 @@
+{
+  "name": "maeumjaram-talk",
+  "private": true,
+  "description": "마음자람 톡 — 엄마·아빠·하민·하율 가족 단톡방 (PWA + Vercel serverless API + Supabase)"
+}

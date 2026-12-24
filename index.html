@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>마음자람 톡 · 우리 가족만의 작은 이야기 공간</title>
+<meta name="description" content="엄마·아빠·하민·하율, 우리 가족만 모여 이야기하고 사진을 나누는 가족 단톡방 — 마음자람 톡">
+<meta name="theme-color" content="#eef7f3">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="마음자람 톡">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="apple-touch-icon" sizes="180x180" href="assets/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/icon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="assets/icon-192.png">
+<link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="manifest" href="manifest.json">
+<link rel="preload" href="assets/fonts/NanumSquareRoundR.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/NanumSquareRoundEB.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+<div id="app">
+  <div class="boot">불러오는 중이에요…</div>
+</div>
+
+<div id="msgMenu" class="msg-menu" hidden role="menu" aria-label="메시지 메뉴"></div>
+
+<dialog id="confirmDlg" class="confirm-dlg" aria-labelledby="cfTitle" aria-describedby="cfText">
+  <div class="confirm-card">
+    <h3 id="cfTitle"></h3>
+    <p id="cfText"></p>
+    <div class="cf-btns">
+      <button id="cfCancel" type="button" class="cf-cancel">취소</button>
+      <button id="cfOk" type="button" class="cf-ok">삭제</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="lightboxDlg" class="lightbox-dlg" aria-label="사진 크게 보기">
+  <button id="lbClose" type="button" class="lb-close" aria-label="사진 닫기">
+    <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+  </button>
+  <img id="lbImg" alt="사진 크게 보기">
+  <div id="lbCap" class="lb-cap"></div>
+</dialog>
+
+<dialog id="sheet" aria-label="설정"></dialog>
+
+<div id="toast" hidden role="status" aria-live="polite"></div>
+
+<noscript><p style="padding:20px;font-family:sans-serif">이 앱을 쓰려면 브라우저에서 자바스크립트를 켜 주세요.</p></noscript>
+<script src="assets/app.js" defer></script>
+</body>
+</html>

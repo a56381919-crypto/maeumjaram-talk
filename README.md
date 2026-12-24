@@ -1,0 +1,62 @@
+# 마음자람 톡 💬
+
+엄마 · 아빠 · 하민 · 하율, 우리 가족만 모여 이야기하고 사진을 나누는 가족 단톡방 1개짜리 독립 웹앱(PWA)입니다.
+
+- **실서비스**: https://maeumjaram-talk.vercel.app
+- **저장소**: https://github.com/a56381919-crypto/maeumjaram-talk (`main` push → Vercel 자동 배포)
+- **Supabase**: 기존 프로젝트(`nwvnwhucpfjuplectnij`)를 쓰되 `mt_` 접두사 테이블·RPC 와 비공개 버킷 `mt-chat-photos` 로 완전히 분리 (함께챌린지 `studies`·`study_*`, 마음자람홈스쿨/투플 `hy_*` 는 건드리지 않음)
+
+## 계정 (역할당 1개)
+
+- 역할: `엄마(mom)` · `아빠(dad)` · `하민(hamin)` · `하율(hayul)` — 이미 가입된 역할은 `가입됨`으로 잠깁니다.
+- 아이디: 한글·영문·숫자 2~20자 / 비밀번호: 4자 이상 / **pgcrypto bcrypt 해시**로만 저장(평문 0)
+- 로그인 세션: 랜덤 32바이트 토큰, DB 에는 **SHA-256 해시**만 저장, 60일 유지
+- 설정 시트에서 비밀번호 변경(현재 비번 검증 → 새 bcrypt 해시, 다른 기기 세션은 해제) · 로그아웃
+
+## 기능
+
+- 가족 단톡방 1개: 날짜 구분선, 내 말풍선(오른쪽 연민트) · 가족 말풍선(왼쪽 흰 카드), 보낸 시각, 링크 자동 연결, 긴 글 줄바꿈
+- 실시간 반영: 3.5초 폴링 + 탭 복귀 시 즉시 갱신 + 보낼 때 낙관적 표시(보내는 중…) — 바뀐 내용이 있을 때만 다시 그림
+- 사진: 고르면 클라이언트에서 최대 1280px JPEG 로 압축 → 비공개 버킷 `mt-chat-photos` 에 서명 업로드 URL 로 직접 업로드 → 말풍선 썸네일 → 누르면 전체 화면 보기(라이트박스)
+- 이모지 반응: `❤️ 👍 😊 😂 🎉` 토글 (누가 눌렀는지 색 점·이름으로 표시)
+- 상단 공지 1개: 메시지 메뉴에서 `공지 고정` / 배너에서 `해제`, 접고 펼치기
+- 메시지 삭제: 본인 메시지만 — 글은 `삭제된 메시지예요`로 남고, **사진 파일은 Storage 에서도 바로 삭제**
+- `사진만 삭제`: 글은 남기고 사진 파일만 Storage 에서 완전 삭제 (본인 또는 `엄마`)
+- 사진함(설정 → 사진 관리): 사진 N장 · 약 X MB, 썸네일 모아 보기, 개별 삭제(확인 창 → Storage 파일까지 실제 삭제). 본인 사진은 본인이, 엄마는 가족 사진 정리 가능
+- 메시지 검색: 돋보기 → 키워드 필터·하이라이트·개수
+- 디자인: 저자극 소프트 민트·그린 팔레트(light/dark, 기기 설정/밝게/어둡게), NanumSquareRound 자체 호스팅, 320~1024px 대응(`100dvh`, `visualViewport`, `safe-area-inset-bottom`)
+- PWA: `manifest.json`, 말풍선+하트 아이콘(180·192·512·SVG), `apple-mobile-web-app-title` `"마음자람 톡"`
+
+## 구조
+
+```
+index.html                 앱 껍데기 (정적 오버레이: 메뉴·확인창·라이트박스·설정 시트·토스트)
+manifest.json              PWA 매니페스트
+assets/app.js              앱 본체 (바닐라 JS, 빌드 없음)
+assets/styles.css          스타일 (라이트/다크 토큰)
+assets/fonts/              NanumSquareRound R/B/EB woff2
+assets/icon*.png, icon.svg 앱 아이콘
+api/_lib.js                서버리스 공용 도구 (Supabase RPC·Storage 서명/삭제/목록)
+api/auth.js                roles · signup · login · logout · me · change_password
+api/chat.js                list · send · delete · delete_photo · react · pin · photo_upload_url · photo_urls · photos
+supabase/mt-schema.sql     mt_* 테이블 · RPC · RLS/권한 · 비공개 버킷 (재실행 안전)
+```
+
+### 보안
+
+- 모든 테이블은 RLS 켜짐 + `anon`/`authenticated` 권한 회수, `service_role` 만 접근. 클라이언트는 Supabase 에 직접 붙지 않고 Vercel 함수(`/api/*`)만 호출.
+- 모든 RPC 는 `security definer`, `service_role` 에만 execute. 세션 토큰은 SHA-256 해시로만 조회, 비밀번호는 pgcrypto bcrypt.
+- 비공개 버킷 `mt-chat-photos`(5MB, image/jpeg) — 사진 보기는 6시간 서명 URL 로만.
+- Vercel 환경변수: `SUPABASE_URL` (`https://nwvnwhucpfjuplectnij.supabase.co`), `SUPABASE_SERVICE_ROLE_KEY` (Supabase service_role 키 — 서버에만).
+
+## 로컬 테스트
+
+```bash
+# 로컬 정적 + 같은 계약의 Python API (실제 Supabase 사용)
+SUPABASE_SERVICE_ROLE_KEY="..." python3 work/maeumjaram-talk/local_server.py ...
+# E2E
+SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 work/maeumjaram-talk/qa.py local
+SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 work/maeumjaram-talk/qa.py mirror
+```
+
+테스트 계정·메시지·사진은 검증 후 `work/maeumjaram-talk/reset_db.py` 로 모두 지웠습니다.
