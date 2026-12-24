@@ -59,6 +59,7 @@
     compressing: false,
     draftPhoto: null,
     needScrollBottom: true,
+    reactSeq: {},
     longPress: { timer: null, fired: false, x: 0, y: 0 },
     confirmCb: null,
     toastTimer: null
@@ -368,6 +369,7 @@
     S.openSettings = false;
     S.settingsView = 'main';
     S.draftPhoto = null;
+    S.reactSeq = {};
     S.needScrollBottom = true;
     S.connected = null;
     S.sending = false;
@@ -814,6 +816,8 @@
   /* ───────────── 반응 · 공지 · 삭제 ───────────── */
   async function doReact(id, emoji) {
     var m = findMsg(id); if (!m) return;
+    var key = String(m.id);
+    var seq = (S.reactSeq[key] = (S.reactSeq[key] || 0) + 1);
     var prev = JSON.parse(JSON.stringify(m.reactions || {}));
     var list = (m.reactions && m.reactions[emoji]) ? m.reactions[emoji].slice() : [];
     var meRole = S.me.role;
@@ -824,6 +828,7 @@
     renderList(); renderMenu(); positionMenu();
     try {
       var res = await api('/api/chat', { action: 'react', token: S.token, id: id, emoji: emoji });
+      if (S.reactSeq[key] !== seq) return;
       if (res.ok) {
         m.reactions = res.reactions || {};
         renderList(); renderMenu(); positionMenu();
@@ -833,6 +838,7 @@
         else toast('반응을 남기지 못했어요.', 'err');
       }
     } catch (e) {
+      if (S.reactSeq[key] !== seq) return;
       m.reactions = prev; renderList(); renderMenu(); positionMenu();
       toast('반응을 남기지 못했어요.', 'err');
     }
