@@ -8,6 +8,9 @@ const L = require('./_lib.js');
 const P = require('./_push.js');
 
 const PHOTO_PATH_RE = /^mt-[0-9a-f-]{36}-[a-z0-9]{4,24}\.jpg$/;
+// 프로필 사진은 avatars/{member_id}-{slug}.jpg — 사진함(일반 채팅 사진)에는 섞이지 않는다.
+const AVATAR_PATH_RE = /^avatars\/[0-9a-f-]{36}-[a-z0-9]{4,24}\.jpg$/;
+const MAX_AVATAR_BYTES = 1048576; // 1MB (256×256 JPEG 는 보통 15~30KB)
 
 function newSlug() {
   return Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
@@ -129,12 +132,63 @@ module.exports = L.handle(async function (body) {
     if (!me || !me.ok) return { ok: false, code: 'unauthorized' };
     const raw = Array.isArray(body.paths) ? body.paths : [];
     const paths = [];
-    raw.slice(0, 60).forEach(function (p) {
+    raw.slice(0, 80).forEach(function (p) {
       const s = L.str(p);
-      if (PHOTO_PATH_RE.test(s) && paths.indexOf(s) < 0) paths.push(s);
+      if ((PHOTO_PATH_RE.test(s) || AVATAR_PATH_RE.test(s)) && paths.indexOf(s) < 0) paths.push(s);
     });
     const urls = await L.storageSignUrls(paths, L.PHOTO_SIGN_TTL_SEC);
     return { ok: true, urls: urls, expires_in: L.PHOTO_SIGN_TTL_SEC };
+  }
+
+  // ── 커스텀: 단톡방 이름 · 내 이름 · 배경색 · 프로필 사진 ─────────────────────
+  if (action === 'room_name') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    return await L.rpc('mt_set_room_name', { p_token: token, p_name: L.str(body.name).slice(0, 60) });
+  }
+
+  if (action === 'my_name') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    return await L.rpc('mt_set_my_name', { p_token: token, p_name: L.str(body.name).slice(0, 60) });
+  }
+
+  if (action === 'chat_bg') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    return await L.rpc('mt_set_chat_bg', { p_token: token, p_bg: L.str(body.bg).slice(0, 20) });
+  }
+
+  if (action === 'avatar_upload_url') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    const me = await L.rpc('mt_auth_me', { p_token: token });
+    if (!me || !me.ok || !me.member) return { ok: false, code: 'unauthorized' };
+    const size = Number(body.size);
+    const mime = L.str(body.mime).toLowerCase() || 'image/jpeg';
+    if (mime !== 'image/jpeg') return { ok: false, code: 'bad_type' };
+    if (!Number.isFinite(size) || size <= 0) return { ok: false, code: 'bad_size' };
+    if (size > MAX_AVATAR_BYTES) return { ok: false, code: 'too_large' };
+    const path = 'avatars/' + me.member.id + '-' + newSlug() + '.jpg';
+    let up;
+    try {
+      up = await L.storageSignedUploadUrl(path);
+    } catch (e) {
+      return { ok: false, code: 'sign_failed' };
+    }
+    return { ok: true, upload_url: up.uploadUrl, path: path, max_bytes: MAX_AVATAR_BYTES };
+  }
+
+  if (action === 'avatar_set' || action === 'avatar_remove') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    const path = action === 'avatar_remove' ? null : L.str(body.path).trim();
+    if (action === 'avatar_set' && !AVATAR_PATH_RE.test(path)) return { ok: false, code: 'bad_avatar' };
+    const out = await L.rpc('mt_set_avatar', { p_token: token, p_path: path });
+    if (out && out.ok && out.old_avatar_path && out.old_avatar_path !== out.avatar_path) {
+      try {
+        await L.storageDelete(out.old_avatar_path);
+        out.old_avatar_deleted = true;
+      } catch (e) {
+        out.old_avatar_deleted = false;
+      }
+    }
+    return out;
   }
 
   if (action === 'photos') {

@@ -44,15 +44,26 @@ function preview(message) {
   return t;
 }
 
+const DEFAULT_ROOM = '마음자람 톡';
+function roomTitle(roomName) {
+  const t = L.str(roomName).trim();
+  return t || DEFAULT_ROOM;
+}
+
 // 모든 기기가 같은 모양의 payload 를 받는다 (unreadCount 는 받는 사람마다 다름)
-function buildPayload(message, unreadCount) {
+// title 은 단톡방 이름(room_name), 없으면 기본 이름.
+function buildPayload(message, unreadCount, roomName) {
   const name = L.str(message && message.display_name) || '가족';
   const n = Math.max(0, Math.floor(Number(unreadCount) || 0));
+  // iOS 는 같은 tag 로 알림을 덮어쓸 때 배너를 조용히 생략하므로 메시지마다 고유 tag 를 쓴다.
+  const mid = message && message.id != null && String(message.id) !== ''
+    ? String(message.id)
+    : Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   return {
-    title: '마음자람 톡',
+    title: roomTitle(roomName),
     body: name + ': ' + preview(message),
     unreadCount: n,
-    tag: 'mt-message',
+    tag: 'mt-msg-' + mid,
     url: '/'
   };
 }
@@ -106,7 +117,7 @@ async function notifyNewMessage(token, message) {
   const payloads = {};
   list.targets.forEach(function (t) {
     const key = String(t.member_id);
-    if (!payloads[key]) payloads[key] = buildPayload(message, t.unread_count);
+    if (!payloads[key]) payloads[key] = buildPayload(message, t.unread_count, list.room_name);
   });
   return await sendToTargets(list.targets, function (t) { return payloads[String(t.member_id)]; });
 }
@@ -119,10 +130,10 @@ async function notifyTest(token) {
   const mine = (list.targets || []).filter(function (t) { return String(t.member_id) === String(me.id); });
   if (!mine.length) return { ok: true, total: 0, sent: 0, failed: 0, pruned: 0, none: true };
   const payload = {
-    title: '마음자람 톡',
+    title: roomTitle(list.room_name),
     body: '테스트 알림이에요. 새 메시지가 오면 숫자 배지와 함께 알려 드려요.',
     unreadCount: Math.max(0, Math.floor(Number(mine[0].unread_count) || 0)),
-    tag: 'mt-test',
+    tag: 'mt-test-' + Date.now(),
     url: '/'
   };
   const stats = await sendToTargets(mine, function () { return payload; });
@@ -133,6 +144,7 @@ module.exports = {
   isConfigured: isConfigured,
   publicKey: publicKey,
   preview: preview,
+  roomTitle: roomTitle,
   buildPayload: buildPayload,
   sendOne: sendOne,
   sendToTargets: sendToTargets,

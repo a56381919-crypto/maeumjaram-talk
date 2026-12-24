@@ -83,7 +83,9 @@ self.addEventListener('push', function (event) {
   const body = data.body || '새 메시지가 도착했어요.';
   let unread = Math.floor(Number(data.unreadCount));
   if (!isFinite(unread) || unread < 0) unread = 0;
-  const tag = data.tag || 'mt-message';
+  // 같은 tag 로 덮어쓰면 iOS 가 배너를 조용히 생략하므로 메시지마다 고유 tag 를 쓰고,
+  // renotify:true 로 같은 tag 로 교체되는 경우에도 소리·배너를 다시 띄우게 한다.
+  const tag = data.tag || ('mt-msg-' + (data.messageId != null ? data.messageId : Date.now()));
   const url = data.url || '/';
 
   // 홈 화면 아이콘의 빨간 숫자 배지: 안 읽은 개수
@@ -94,6 +96,7 @@ self.addEventListener('push', function (event) {
     icon: '/assets/icon-192.png',
     badge: '/assets/icon-192.png',
     tag: tag,
+    renotify: true,
     data: { url: url }
   };
   event.waitUntil(self.registration.showNotification(title, opts));

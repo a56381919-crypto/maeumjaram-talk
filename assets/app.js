@@ -5,7 +5,21 @@
   var TOKEN_KEY = 'mt.token.v1';
   var THEME_KEY = 'mt.theme.v1';
   var PUSH_EP_KEY = 'mt.push.endpoint.v1';
+  var BG_KEY = 'mt.bg.v1';
+  var DEFAULT_ROOM = '마음자람 톡';
+  var DEFAULT_TITLE = '마음자람 톡 · 우리 가족만의 작은 이야기 공간';
   var POLL_MS = 3500;
+  // 채팅 배경색 프리셋 — 저자극 소프트 톤
+  var BG_PRESETS = [
+    { name: '민트', color: '#eef7f3' },
+    { name: '오트밀', color: '#f6f2ea' },
+    { name: '스카이', color: '#eaf2fb' },
+    { name: '라벤더', color: '#f2eef9' },
+    { name: '피치', color: '#fcf0ea' },
+    { name: '화이트', color: '#f7f9f8' }
+  ];
+  var AVATAR_SIZE = 256; // 프로필 사진 256×256 JPEG
+  var AVATAR_MAX_BYTES = 1048576; // 1MB (실제는 15~30KB)
 
   var EMOJIS = ['❤️', '👍', '😊', '😂', '🎉'];
   var ROLE_META = {
@@ -65,6 +79,10 @@
     draftPhoto: null,
     replyTo: null,
     flashTimer: null,
+    roomName: '마음자람 톡',
+    bg: '',
+    bgBusy: false,
+    avatarBusy: false,
     needScrollBottom: true,
     stickBottom: true,
     kbScrollUntil: 0,
@@ -92,6 +110,47 @@
   function escRe(v) { return String(v).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
   function sameId(a, b) { return String(a) === String(b); }
   function initialOf(role) { return (ROLE_META[role] && ROLE_META[role].initial) || (role ? String(role).slice(0, 1) : '?'); }
+  // 기본 이름(엄마·아빠·하민·하율)은 기존 글자(엄·아·민·율), 새 이름으로 바꿨으면 첫 글자
+  function initialOfMember(role, displayName) {
+    var meta = ROLE_META[role];
+    var dn = String(displayName || '').trim();
+    if (dn && (!meta || dn !== meta.name)) return dn.charAt(0);
+    return initialOf(role);
+  }
+  function isHexColor(v) { return /^#[0-9a-f]{6}$/i.test(String(v || '')); }
+  // 프로필 사진(data-av-path)이 있으면 동그란 사진으로 그립니다. blob 이 늦게 와도 paintAvatars 가 채웁니다.
+  function avatarHTML(path, color, initial, opts) {
+    opts = opts || {};
+    var url = path ? photoSrc(path) : '';
+    var cls = 'avatar' + (url ? ' has-photo' : '') + (opts.cls ? ' ' + opts.cls : '');
+    var presence = opts.online ? '<span class="presence" title="지금 접속 중"></span>' : '';
+    var inner = url ? '<img class="avatar-img" src="' + esc(url) + '" alt="">' : esc(initial);
+    return '<div class="' + cls + '" style="background:' + esc(color) + '" data-av-path="' + esc(path || '') +
+      '" data-av-online="' + (opts.online ? '1' : '') + '"' + (opts.attrs || '') + '>' + inner + presence + '</div>';
+  }
+  function paintAvatars() {
+    var els = document.querySelectorAll('[data-av-path]');
+    for (var i = 0; i < els.length; i++) {
+      var el = els[i];
+      var p = el.getAttribute('data-av-path');
+      if (!p) continue;
+      var url = photoSrc(p);
+      if (!url || el.getAttribute('data-av-painted') === url) continue;
+      el.setAttribute('data-av-painted', url);
+      el.classList.add('has-photo');
+      var presence = el.getAttribute('data-av-online') === '1' ? '<span class="presence" title="지금 접속 중"></span>' : '';
+      el.innerHTML = '<img class="avatar-img" src="' + esc(url) + '" alt="">' + presence;
+    }
+    var btn = $('#settingsBtn');
+    if (btn && S.me && S.me.avatar_path) {
+      var bu = photoSrc(S.me.avatar_path);
+      if (bu && btn.getAttribute('data-av-painted') !== bu) {
+        btn.setAttribute('data-av-painted', bu);
+        btn.classList.add('has-photo');
+        btn.innerHTML = '<img class="avatar-img" src="' + esc(bu) + '" alt="">';
+      }
+    }
+  }
   function colorOf(role) {
     var m = memberByRole(role);
     if (S.roles) { for (var i = 0; i < S.roles.length; i++) { if (S.roles[i].role === role) return S.roles[i].avatar_color; } }
@@ -241,7 +300,7 @@
     } else {
       S.pushReady = false;
     }
-    if (!quiet && S.openSettings) { detachToastFrom($('#sheet')); renderSheet(); }
+    if (!quiet && S.openSettings && S.settingsView === 'main') refreshSheetIfIdle();
   }
   var markingRead = false;
   async function markReadAndClear(lastId) {
@@ -382,6 +441,75 @@
     document.documentElement.setAttribute('data-theme', t);
     var meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', t === 'dark' ? '#0f1f1a' : '#eef7f3');
+    applyChatBg();
+  }
+  /* 채팅 배경색: 고른 색이 있으면 --chat-bg 로 칠하고, 다크 테마에서는 어두운 톤으로 부드럽게 낮춥니다. */
+  function mixHex(a, b, t) {
+    function ch(h, i) { return parseInt(h.slice(i, i + 2), 16); }
+    var out = '#';
+    for (var i = 1; i <= 5; i += 2) {
+      var v = Math.round(ch(a, i) * (1 - t) + ch(b, i) * t);
+      out += (v < 16 ? '0' : '') + v.toString(16);
+    }
+    return out;
+  }
+  function applyChatBg() {
+    var root = document.documentElement;
+    if (!isHexColor(S.bg)) {
+      root.style.removeProperty('--chat-bg');
+      root.style.removeProperty('--chat-bg-deep');
+    } else {
+      var dark = resolveTheme() === 'dark';
+      var c = String(S.bg).toLowerCase();
+      root.style.setProperty('--chat-bg', dark ? mixHex(c, '#0f1f1a', 0.86) : c);
+      root.style.setProperty('--chat-bg-deep', dark ? mixHex(c, '#0a1612', 0.9) : mixHex(c, '#94a89f', 0.16));
+    }
+    updateBgControls();
+  }
+  function updateBgControls() {
+    var cur = String(S.bg || '').toLowerCase();
+    var btns = document.querySelectorAll('.bg-swatch');
+    for (var i = 0; i < btns.length; i++) {
+      var c = String(btns[i].getAttribute('data-color') || '').toLowerCase();
+      var on = cur ? (c === cur) : (c === '#eef7f3');
+      btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+    var picker = $('#bgPicker');
+    if (picker) picker.value = cur || '#eef7f3';
+    var dot = $('#bgPickDot');
+    if (dot) dot.style.background = cur || '#eef7f3';
+    var curEl = $('#bgCurrent');
+    if (curEl) curEl.textContent = cur ? cur.toUpperCase() : '기본 민트';
+  }
+  function syncBgFromServer(bg) {
+    var srv = isHexColor(bg) ? String(bg).toLowerCase() : '';
+    if (srv === String(S.bg || '').toLowerCase()) return;
+    S.bg = srv;
+    try { if (srv) localStorage.setItem(BG_KEY, srv); else localStorage.removeItem(BG_KEY); } catch (e) {}
+    applyChatBg();
+  }
+  async function setChatBg(color) {
+    var c = String(color || '').toLowerCase();
+    if (c && !isHexColor(c)) return;
+    S.bg = c;
+    try { if (c) localStorage.setItem(BG_KEY, c); else localStorage.removeItem(BG_KEY); } catch (e) {}
+    applyChatBg();
+    if (S.bgBusy) return;
+    S.bgBusy = true;
+    try {
+      var res = await api('/api/chat', { action: 'chat_bg', token: S.token, bg: c });
+      if (res && res.ok) {
+        if (S.me) S.me.chat_bg = res.chat_bg || null;
+      } else if (res && res.code === 'unauthorized') handleUnauthorized();
+      else toast('배경색을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+    } catch (e) {
+      toast('배경색을 저장하지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+    } finally { S.bgBusy = false; }
+  }
+  function applyRoomName() {
+    var name = S.roomName || DEFAULT_ROOM;
+    var t = $('#roomTitle'); if (t) t.textContent = name;
+    if (S.view === 'chat') document.title = name + ' · 우리 가족만의 작은 이야기 공간';
   }
   function setTheme(v) {
     S.theme = v;
@@ -469,6 +597,7 @@
   async function boot() {
     try { S.theme = localStorage.getItem(THEME_KEY) || 'system'; } catch (e) { S.theme = 'system'; }
     try { S.token = localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { S.token = ''; }
+    try { var savedBg = localStorage.getItem(BG_KEY) || ''; S.bg = isHexColor(savedBg) ? savedBg.toLowerCase() : ''; } catch (e) { S.bg = ''; }
     applyTheme(); syncVH();
     registerSW();
     try {
@@ -496,6 +625,7 @@
     S.view = 'login';
     S.authTab = 'login';
     S.signupRole = '';
+    document.title = DEFAULT_TITLE;
     var roleList = S.roles && S.roles.length ? S.roles : defaultRoles();
     var app = $('#app');
     app.innerHTML =
@@ -654,6 +784,7 @@
     S.stickBottom = true;
     S.connected = null;
     S.sending = false;
+    S.roomName = DEFAULT_ROOM;
     renderChatSkeleton();
     bindChat();
     refresh(true);
@@ -665,6 +796,7 @@
     S.photoTotal = { count: 0, bytes: 0 }; S.urls = {}; S.blobUrls = {}; S.blobPending = {}; S.blobFail = {}; S.hash = ''; S.searchOpen = false; S.query = '';
     S.draftPhoto = null; S.menuId = null; S.lightbox = null; S.openSettings = false; S.settingsView = 'main';
     S.lastReadSent = null; S.unreadCount = 0; S.replyTo = null; S.flashTimer = null;
+    S.roomName = DEFAULT_ROOM;
   }
   function renderChatSkeleton() {
     var me = S.me || { role: 'mom', avatar_color: '#6FC2A0' };
@@ -673,7 +805,7 @@
         '<header class="topbar">' +
           '<div class="top-brand">' +
             '<span class="top-logo">' + SVG_LOGO + '</span>' +
-            '<div class="top-titles"><h1>마음자람 톡</h1>' +
+            '<div class="top-titles"><h1 id="roomTitle">' + esc(S.roomName || DEFAULT_ROOM) + '</h1>' +
               '<div class="conn" id="conn"><span class="conn-dot"></span><span id="connText">연결 중…</span></div>' +
             '</div>' +
           '</div>' +
@@ -789,7 +921,7 @@
         setConn(false); return;
       }
       setConn(true);
-      var hash = JSON.stringify([res.me, res.members, res.roles, res.messages, res.pinned]);
+      var hash = JSON.stringify([res.me, res.room_name || DEFAULT_ROOM, res.members, res.roles, res.messages, res.pinned]);
       if (initial || hash !== S.hash) {
         var prevLast = S.messages.length ? Number(S.messages[S.messages.length - 1].id) : 0;
         var prevPinnedId = S.pinned ? S.pinned.id : null;
@@ -800,10 +932,14 @@
         var newOther = !initial && newLast > prevLast && lastMsg && !lastMsg.mine;
         S.me = res.me; S.members = res.members || []; S.roles = res.roles || S.roles;
         S.messages = res.messages || []; S.pinned = res.pinned || null; S.hash = hash;
+        S.roomName = String(res.room_name || DEFAULT_ROOM).trim() || DEFAULT_ROOM;
+        syncBgFromServer(res.me && res.me.chat_bg);
+        applyRoomName();
         renderTop();
         if ((S.pinned ? S.pinned.id : null) !== prevPinnedId) S.expandedPin = false;
         renderPin();
         renderList();
+        if (S.openSettings && S.settingsView === 'main') refreshSheetIfIdle();
         if (newOther && !nearBefore && !S.searchOpen && !isNearBottom()) showJump();
         ensurePhotoUrls();
         if (S.lightbox) { var lm = findMsg(S.lightbox.id); if (!lm || lm.deleted || !lm.photo_path) closeLightbox(); }
@@ -840,7 +976,18 @@
   function renderTop() {
     var btn = $('#settingsBtn'); if (!btn || !S.me) return;
     btn.style.background = S.me.avatar_color || '#6FC2A0';
-    btn.textContent = initialOf(S.me.role);
+    var url = S.me.avatar_path ? photoSrc(S.me.avatar_path) : '';
+    if (url) {
+      btn.classList.add('has-photo');
+      btn.setAttribute('data-av-painted', url);
+      btn.innerHTML = '<img class="avatar-img" src="' + esc(url) + '" alt="">';
+    } else {
+      btn.classList.remove('has-photo');
+      btn.removeAttribute('data-av-painted');
+      btn.textContent = initialOfMember(S.me.role, S.me.display_name);
+    }
+    applyRoomName();
+    paintAvatars();
   }
 
   /* ───────────── 공지 배너 ───────────── */
@@ -1016,7 +1163,9 @@
     var cont = !mine && prev && !prev.deleted && !m.deleted && prev.role === m.role && dayKey(prev.created_at) === dayKey(m.created_at);
     var cls = 'msg ' + (mine ? 'mine' : 'other') + (cont ? ' cont' : '') + (m.pending ? ' pending' : '') + (m.deleted ? ' is-deleted' : '');
     var idAttr = m.pending ? m.tmpId : m.id;
-    var avatar = mine ? '' : '<div class="avatar" style="background:' + esc(m.avatar_color || colorOf(m.role)) + '" aria-hidden="true">' + esc(initialOf(m.role)) + presenceHTML(m.role) + '</div>';
+    var mem = memberByRole(m.role);
+    var avPath = m.avatar_path || (mem && mem.avatar_path) || '';
+    var avatar = mine ? '' : avatarHTML(avPath, m.avatar_color || colorOf(m.role), initialOfMember(m.role, m.display_name), { online: !!(mem && mem.online), attrs: ' aria-hidden="true"' });
     var who = mine ? '' : '<div class="who">' + esc(m.display_name || '') + '</div>';
     var bubble;
     var quote = replyQuoteHTML(m);
@@ -1080,6 +1229,7 @@
     S.needScrollBottom = false;
     if (S.stickBottom) hideJump();
     if (S.menuId != null) { if (findMsg(S.menuId)) positionMenu(); else closeMenu(); }
+    paintAvatars();
   }
   window.__mtImgFail = function (img) {
     var btn = img.closest('[data-act="photo"]');
@@ -1111,6 +1261,8 @@
       if (!S.blobUrls[path]) S.blobUrls[path] = URL.createObjectURL(b);
       renderList();
       renderPin();
+      renderTop();
+      paintAvatars();
       if (S.openSettings && S.settingsView === 'photos') { detachToastFrom($('#sheet')); renderSheet(); }
       if (S.lightbox) {
         var lm = findMsg(S.lightbox.id);
@@ -1127,6 +1279,8 @@
         S.blobFail[path] = 'cors';
         renderList();
         renderPin();
+        renderTop();
+        paintAvatars();
         if (S.openSettings && S.settingsView === 'photos') { detachToastFrom($('#sheet')); renderSheet(); }
       }
     });
@@ -1137,6 +1291,9 @@
     S.messages.forEach(function (m) { if (!m.deleted && m.photo_path) add(m.photo_path); });
     if (S.pinned && S.pinned.photo_path) add(S.pinned.photo_path);
     S.photos.forEach(function (p) { add(p.photo_path); });
+    // 프로필 사진(avatars/...)도 같은 서명 URL · blob 캐시로 불러온다
+    S.members.forEach(function (m) { if (m.avatar_path) add(m.avatar_path); });
+    if (S.me && S.me.avatar_path) add(S.me.avatar_path);
     return arr;
   }
   function ensurePhotoUrls(force) {
@@ -1161,6 +1318,8 @@
       Object.keys(urls).forEach(function (p) { if (urls[p]) downloadBlob(p, urls[p]); });
       renderList();
       renderPin();
+      renderTop();
+      paintAvatars();
       if (S.openSettings && S.settingsView === 'photos') { detachToastFrom($('#sheet')); renderSheet(); }
       if (S.lightbox) {
         var lm = findMsg(S.lightbox.id);
@@ -1597,9 +1756,11 @@
     S.settingsView = view || 'main';
     closeMenu();
     renderSheet();
+    paintAvatars();
     var dlg = $('#sheet');
     if (!dlg.open) { try { dlg.showModal(); } catch (e) { dlg.setAttribute('open', ''); } }
     refreshPhotoSummary(S.settingsView === 'photos');
+    ensurePhotoUrls();
     if (S.settingsView === 'main') refreshPushState();
   }
   function closeSettings() {
@@ -1638,26 +1799,79 @@
     var famRows = roles.map(function (r) {
       var mem = memberByRole(r.role);
       var isMe = mem && sameId(mem.id, me.id);
-      var init = initialOf(r.role);
+      var displayName = mem && mem.display_name ? mem.display_name : r.display_name;
+      var init = initialOfMember(r.role, displayName);
       var av = mem
-        ? '<div class="avatar" style="background:' + esc(mem.avatar_color || r.avatar_color) + '">' + esc(init) + (mem.online ? '<span class="presence" title="접속 중"></span>' : '') + '</div>'
-        : '<div class="avatar ghost">' + esc(init) + '</div>';
+        ? avatarHTML(mem.avatar_path || '', mem.avatar_color || r.avatar_color, init, { online: !!mem.online })
+        : '<div class="avatar ghost">' + esc(initialOf(r.role)) + '</div>';
       var sub = mem ? '@' + esc(mem.username) : '아직 가입 전';
       var state = mem ? (isMe ? (mem.online ? '접속 중' : '내 계정') : (mem.online ? '접속 중' : '오프라인')) : '빈자리';
       return '<div class="fam-row">' + av +
-        '<div class="fam-info"><div class="fam-name">' + esc(r.display_name) + (isMe ? '<span class="me-tag">나</span>' : '') + '</div>' +
+        '<div class="fam-info"><div class="fam-name">' + esc(displayName) + (isMe ? '<span class="me-tag">나</span>' : '') + '</div>' +
         '<div class="fam-sub">' + sub + '</div></div>' +
         '<span class="fam-state' + (mem && mem.online ? ' on' : '') + '">' + esc(state) + '</span></div>';
     }).join('');
     var total = S.photoTotal || { count: 0, bytes: 0 };
     var theme = S.theme || 'system';
+    var curBg = String(S.bg || '').toLowerCase();
+    var swatches = BG_PRESETS.map(function (b) {
+      var on = curBg ? curBg === b.color : b.color === '#eef7f3';
+      return '<button type="button" class="bg-swatch' + (on ? ' on' : '') + '" data-shact="bg-preset" data-color="' + b.color + '" aria-pressed="' + (on ? 'true' : 'false') + '" title="' + esc(b.name) + '">' +
+        '<span class="sw-dot" style="background:' + b.color + '"></span><span class="sw-name">' + esc(b.name) + '</span></button>';
+    }).join('');
+    var myInit = initialOfMember(me.role, me.display_name);
     return '<div class="sheet-head"><h2>설정</h2>' +
         '<button class="sheet-close" type="button" data-shact="close" aria-label="설정 닫기">' + SVG_CLOSE + '</button></div>' +
       '<div class="sheet-body">' +
-        '<div class="me-card"><div class="avatar" style="background:' + esc(me.avatar_color) + '">' + esc(initialOf(me.role)) + '</div>' +
-          '<div><div class="mc-name">' + esc(me.display_name) + '</div><div class="mc-user">@' + esc(me.username) + '</div></div></div>' +
+        '<div class="sec"><p class="sec-title">내 프로필</p><div class="box prof-box">' +
+          '<div class="me-card prof-card">' +
+            avatarHTML(me.avatar_path || '', me.avatar_color, myInit, { cls: 'prof-avatar' }) +
+            '<div class="mc-main"><div class="mc-name" id="profName">' + esc(me.display_name) + '</div><div class="mc-user">@' + esc(me.username) + '</div></div>' +
+            '<div class="prof-photo">' +
+              '<input id="avatarInput" type="file" accept="image/*" hidden>' +
+              '<button type="button" class="mini-btn primary" data-shact="avatar-pick" id="avatarPickBtn">' + (me.avatar_path ? '사진 바꾸기' : '사진 등록') + '</button>' +
+              (me.avatar_path ? '<button type="button" class="mini-btn" data-shact="avatar-remove" id="avatarRemoveBtn">사진 제거</button>' : '') +
+            '</div>' +
+          '</div>' +
+          '<form class="prof-form" id="nameForm" novalidate>' +
+            '<div class="field"><label for="nameInput">내 이름</label>' +
+              '<div class="inline-row"><input id="nameInput" maxlength="12" autocomplete="off" placeholder="이름 (1~12자)" value="' + esc(me.display_name) + '">' +
+              '<button class="btn-save" type="submit" id="nameSaveBtn">저장</button></div>' +
+              '<p class="hint">가족 모두에게 이 이름으로 보여요. 1~12자</p>' +
+              '<p class="form-msg" id="nameMsg" role="alert"></p>' +
+            '</div>' +
+          '</form>' +
+          '<p class="hint prof-hint">프로필 사진은 정사각형 가운데를 256×256으로 줄여 가족 모두에게 보여 드려요.</p>' +
+        '</div></div>' +
         '<div class="sec"><p class="sec-title">우리 가족</p><div class="box">' + famRows + '</div></div>' +
         pushSectionHTML() +
+        '<div class="sec"><p class="sec-title">단톡방 이름</p><div class="box prof-box">' +
+          '<form class="prof-form" id="roomForm" novalidate>' +
+            '<div class="field"><label for="roomNameInput">채팅방 이름</label>' +
+              '<div class="inline-row"><input id="roomNameInput" maxlength="20" autocomplete="off" placeholder="예: 마음자람 톡" value="' + esc(S.roomName || DEFAULT_ROOM) + '">' +
+              '<button class="btn-save" type="submit" id="roomSaveBtn">저장</button></div>' +
+              '<p class="hint">1~20자 · 가족 누구나 바꿀 수 있고 모두의 화면에 바로 보여요.</p>' +
+              '<p class="form-msg" id="roomMsg" role="alert"></p>' +
+            '</div>' +
+          '</form>' +
+        '</div></div>' +
+        '<div class="sec"><p class="sec-title">화면 / 배경색</p><div class="box bg-box">' +
+          '<p class="bg-sub">화면 테마</p>' +
+          '<div class="theme-seg" role="group" aria-label="화면 테마">' +
+            '<button type="button" data-shact="theme" data-v="system" aria-pressed="' + (theme === 'system') + '">기기 설정</button>' +
+            '<button type="button" data-shact="theme" data-v="light" aria-pressed="' + (theme === 'light') + '">밝게</button>' +
+            '<button type="button" data-shact="theme" data-v="dark" aria-pressed="' + (theme === 'dark') + '">어둡게</button>' +
+          '</div>' +
+          '<div class="bg-divider"></div>' +
+          '<p class="bg-sub">채팅 배경색</p>' +
+          '<div class="bg-swatches" role="group" aria-label="채팅 배경색">' + swatches + '</div>' +
+          '<div class="bg-custom-row">' +
+            '<label class="bg-pick-label" for="bgPicker"><span class="sw-dot" id="bgPickDot" style="background:' + (curBg || '#eef7f3') + '"></span>직접 고르기</label>' +
+            '<input id="bgPicker" type="color" value="' + (curBg || '#eef7f3') + '" aria-label="채팅 배경색 직접 고르기">' +
+            '<button type="button" class="mini-btn" data-shact="bg-reset" id="bgResetBtn">기본색으로</button>' +
+          '</div>' +
+          '<p class="hint">지금 배경: <b id="bgCurrent">' + (curBg ? curBg.toUpperCase() : '기본 민트') + '</b> · 어둡게 테마에서는 고른 색을 어두운 톤으로 부드럽게 바꿔 보여 줘요.</p>' +
+        '</div></div>' +
         '<div class="sec"><p class="sec-title">사진</p><div class="box">' +
           '<button class="row-btn" type="button" data-shact="goto-photos">' +
             '<span class="rb-ico">' + SVG_PHOTO + '</span>' +
@@ -1673,11 +1887,6 @@
             '<p class="form-msg" id="pwMsg" role="alert"></p>' +
             '<button class="btn-primary" type="submit" id="pwBtn">비밀번호 바꾸기</button>' +
           '</form></div></div>' +
-        '<div class="sec"><p class="sec-title">화면 테마</p><div class="box"><div class="theme-seg" role="group" aria-label="화면 테마">' +
-          '<button type="button" data-shact="theme" data-v="system" aria-pressed="' + (theme === 'system') + '">기기 설정</button>' +
-          '<button type="button" data-shact="theme" data-v="light" aria-pressed="' + (theme === 'light') + '">밝게</button>' +
-          '<button type="button" data-shact="theme" data-v="dark" aria-pressed="' + (theme === 'dark') + '">어둡게</button>' +
-        '</div></div></div>' +
         '<button class="logout-btn" type="button" data-shact="logout">로그아웃</button>' +
       '</div>';
   }
@@ -1720,6 +1929,17 @@
     if (!S.openSettings) { return; }
     if (S.settingsView === 'photos') dlg.innerHTML = photosSheetHTML();
     else dlg.innerHTML = settingsHTML();
+    paintAvatars();
+    if (S.settingsView !== 'photos') updateBgControls();
+  }
+  /* 다른 기기에서 바뀐 이름·방 이름·아바타를 설정 시트에 반영하되, 입력 중인 칸은 건드리지 않는다 */
+  function refreshSheetIfIdle() {
+    if (!S.openSettings) return;
+    var dlg = $('#sheet'); if (!dlg) return;
+    var ae = document.activeElement;
+    if (ae && dlg.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) return;
+    detachToastFrom(dlg);
+    renderSheet();
   }
   async function refreshPhotoSummary(rerender) {
     if (!S.token) return;
@@ -1739,6 +1959,147 @@
       if (el) el.textContent = '사진 ' + S.photoTotal.count + '장 · 약 ' + fmtMB(S.photoTotal.bytes);
     }
     ensurePhotoUrls();
+  }
+  /* ───────────── 내 이름 · 단톡방 이름 · 프로필 사진 ───────────── */
+  async function submitNameForm(ev) {
+    ev.preventDefault();
+    var inp = $('#nameInput'), msg = $('#nameMsg'); if (!inp) return;
+    var name = inp.value.replace(/\s+/g, ' ').trim();
+    if (msg) { msg.className = 'form-msg'; msg.textContent = ''; }
+    if (!name) { if (msg) msg.textContent = '이름을 입력해 주세요.'; return; }
+    if (name.length > 12) { if (msg) msg.textContent = '이름은 1~12자로 정해 주세요.'; return; }
+    if (S.me && name === S.me.display_name) { if (msg) { msg.className = 'form-msg ok'; msg.textContent = '지금 이름 그대로예요.'; } return; }
+    var btn = $('#nameSaveBtn'); if (btn) btn.disabled = true;
+    try {
+      var res = await api('/api/chat', { action: 'my_name', token: S.token, name: name });
+      if (res && res.ok) {
+        if (res.member) S.me = res.member;
+        S.hash = '';
+        await refresh(false);
+        if (S.openSettings && S.settingsView === 'main') { detachToastFrom($('#sheet')); renderSheet(); }
+        var m2 = $('#nameMsg'); if (m2) { m2.className = 'form-msg ok'; m2.textContent = '이름을 바꿨어요. 가족 모두에게 새 이름으로 보여요.'; }
+        toast('이름을 ' + (S.me ? S.me.display_name : name) + '(으)로 바꿨어요.');
+      } else if (res && res.code === 'unauthorized') handleUnauthorized();
+      else if (res && res.code === 'bad_name') { if (msg) msg.textContent = '이름은 1~12자로 정해 주세요.'; }
+      else { if (msg) msg.textContent = '이름을 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.'; }
+    } catch (e) { if (msg) msg.textContent = '이름을 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.'; }
+    finally { var b = $('#nameSaveBtn'); if (b) b.disabled = false; }
+  }
+  async function submitRoomForm(ev) {
+    ev.preventDefault();
+    var inp = $('#roomNameInput'), msg = $('#roomMsg'); if (!inp) return;
+    var name = inp.value.replace(/\s+/g, ' ').trim();
+    if (msg) { msg.className = 'form-msg'; msg.textContent = ''; }
+    if (!name) { if (msg) msg.textContent = '단톡방 이름을 입력해 주세요.'; return; }
+    if (name.length > 20) { if (msg) msg.textContent = '단톡방 이름은 1~20자로 정해 주세요.'; return; }
+    if (name === (S.roomName || DEFAULT_ROOM)) { if (msg) { msg.className = 'form-msg ok'; msg.textContent = '지금 이름 그대로예요.'; } return; }
+    var btn = $('#roomSaveBtn'); if (btn) btn.disabled = true;
+    try {
+      var res = await api('/api/chat', { action: 'room_name', token: S.token, name: name });
+      if (res && res.ok) {
+        S.roomName = res.room_name || name;
+        applyRoomName();
+        inp.value = S.roomName;
+        var rid = $('#roomTitle'); if (rid) rid.textContent = S.roomName;
+        toast('단톡방 이름을 바꿨어요.');
+        S.hash = '';
+        await refresh(false);
+        var rm = $('#roomMsg');
+        if (rm) { rm.className = 'form-msg ok'; rm.textContent = '단톡방 이름을 바꿨어요. 가족 모두의 화면에 바로 보여요.'; }
+        var rin = $('#roomNameInput'); if (rin) rin.value = S.roomName;
+      } else if (res && res.code === 'unauthorized') handleUnauthorized();
+      else if (res && res.code === 'bad_name') { if (msg) msg.textContent = '단톡방 이름은 1~20자로 정해 주세요.'; }
+      else { if (msg) msg.textContent = '이름을 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.'; }
+    } catch (e) { if (msg) msg.textContent = '이름을 바꾸지 못했어요. 잠시 후 다시 시도해 주세요.'; }
+    finally { var b = $('#roomSaveBtn'); if (b) b.disabled = false; }
+  }
+  function dropPhotoCache(path) {
+    if (!path) return;
+    try { if (S.blobUrls[path]) URL.revokeObjectURL(S.blobUrls[path]); } catch (e) {}
+    delete S.blobUrls[path]; delete S.urls[path]; delete S.blobFail[path]; delete S.blobPending[path]; delete S.urlSkip[path];
+  }
+  function updateMemberAvatar(memberId, path) {
+    for (var i = 0; i < S.members.length; i++) {
+      if (sameId(S.members[i].id, memberId)) S.members[i].avatar_path = path || null;
+    }
+    if (S.me && sameId(S.me.id, memberId)) S.me.avatar_path = path || null;
+    // 메시지에 실려 오는 보낸 사람 avatar_path 도 함께 맞춘다
+    for (var j = 0; j < S.messages.length; j++) {
+      if (sameId(S.messages[j].member_id, memberId) || (S.me && S.me.role === S.messages[j].role)) {
+        S.messages[j].avatar_path = path || null;
+      }
+    }
+  }
+  /* 프로필 사진: 정사각형 가운데 크롭 → 256×256 JPEG (보통 15~30KB) */
+  async function compressAvatar(file) {
+    var loaded = await loadImageFile(file);
+    var img = loaded.img;
+    var w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+    if (!w0 || !h0) throw new Error('decode');
+    var side = Math.min(w0, h0);
+    var sx = Math.max(0, Math.round((w0 - side) / 2)), sy = Math.max(0, Math.round((h0 - side) / 2));
+    var out = AVATAR_SIZE;
+    var cv = document.createElement('canvas'); cv.width = out; cv.height = out;
+    var ctx = cv.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, out, out);
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, out, out);
+    try { URL.revokeObjectURL(loaded.url); } catch (e) {}
+    var q = 0.82;
+    var blob = await canvasToBlob(cv, 'image/jpeg', q);
+    while (blob.size > 45 * 1024 && q > 0.46) { q -= 0.08; blob = await canvasToBlob(cv, 'image/jpeg', q); }
+    if (blob.size > AVATAR_MAX_BYTES) throw new Error('too_large');
+    return { blob: blob, w: out, h: out, mime: 'image/jpeg' };
+  }
+  async function handleAvatarFile(ev) {
+    var file = ev.target.files && ev.target.files[0];
+    ev.target.value = '';
+    if (!file) return;
+    if (file.type && !/^image\//.test(file.type)) { toast('사진 파일만 올릴 수 있어요.', 'err'); return; }
+    if (S.avatarBusy) return;
+    S.avatarBusy = true;
+    try {
+      var out = await compressAvatar(file);
+      var slot = await api('/api/chat', { action: 'avatar_upload_url', token: S.token, size: out.blob.size, mime: 'image/jpeg' });
+      if (!slot || !slot.ok) throw apiError((slot && slot.code) || 'slot_failed');
+      var put = await fetch(slot.upload_url, { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: out.blob });
+      if (!put.ok) throw apiError('put_failed');
+      var res = await api('/api/chat', { action: 'avatar_set', token: S.token, path: slot.path });
+      if (!res || !res.ok) throw apiError((res && res.code) || 'avatar_failed');
+      var oldPath = S.me ? S.me.avatar_path : null;
+      if (oldPath && oldPath !== res.avatar_path) dropPhotoCache(oldPath);
+      updateMemberAvatar(S.me.id, res.avatar_path);
+      S.hash = '';
+      await refresh(false);
+      renderTop();
+      paintAvatars();
+      if (S.openSettings && S.settingsView === 'main') { detachToastFrom($('#sheet')); renderSheet(); }
+      ensurePhotoUrls();
+      toast('프로필 사진을 등록했어요. 가족 모두에게 보여요.');
+    } catch (err) {
+      if (err && err.code === 'unauthorized') handleUnauthorized();
+      else toast(err && err.code === 'too_large' ? '사진이 너무 커요. 더 작은 사진으로 올려 주세요.' : '프로필 사진을 올리지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+    } finally { S.avatarBusy = false; }
+  }
+  async function removeAvatar() {
+    if (S.avatarBusy) return;
+    if (!S.me || !S.me.avatar_path) return;
+    S.avatarBusy = true;
+    try {
+      var res = await api('/api/chat', { action: 'avatar_remove', token: S.token });
+      if (res && res.ok) {
+        var oldPath = S.me.avatar_path;
+        dropPhotoCache(oldPath);
+        updateMemberAvatar(S.me.id, null);
+        S.hash = '';
+        await refresh(false);
+        renderTop();
+        paintAvatars();
+        if (S.openSettings && S.settingsView === 'main') { detachToastFrom($('#sheet')); renderSheet(); }
+        toast('프로필 사진을 지웠어요.');
+      } else if (res && res.code === 'unauthorized') handleUnauthorized();
+      else toast('프로필 사진을 지우지 못했어요. 잠시 후 다시 시도해 주세요.', 'err');
+    } catch (e) { toast('프로필 사진을 지우지 못했어요. 잠시 후 다시 시도해 주세요.', 'err'); }
+    finally { S.avatarBusy = false; }
   }
   async function submitPwForm(ev) {
     ev.preventDefault();
@@ -1846,7 +2207,11 @@
       if (act === 'close') closeSettings();
       else if (act === 'back') { S.settingsView = 'main'; renderSheet(); }
       else if (act === 'goto-photos') { S.settingsView = 'photos'; renderSheet(); refreshPhotoSummary(true); }
-      else if (act === 'theme') setTheme(el.getAttribute('data-v'));
+      else if (act === 'theme') { setTheme(el.getAttribute('data-v')); updateBgControls(); }
+      else if (act === 'bg-preset') setChatBg(el.getAttribute('data-color'));
+      else if (act === 'bg-reset') setChatBg('');
+      else if (act === 'avatar-pick') { var ai = $('#avatarInput'); if (ai) ai.click(); }
+      else if (act === 'avatar-remove') removeAvatar();
       else if (act === 'push-on') enablePush();
       else if (act === 'push-off') disablePush();
       else if (act === 'push-test') sendTestPush();
@@ -1859,7 +2224,15 @@
       }
     });
     sheet.addEventListener('submit', function (ev) {
-      if (ev.target && ev.target.id === 'pwForm') submitPwForm(ev);
+      if (!ev.target) return;
+      if (ev.target.id === 'pwForm') submitPwForm(ev);
+      else if (ev.target.id === 'nameForm') submitNameForm(ev);
+      else if (ev.target.id === 'roomForm') submitRoomForm(ev);
+    });
+    sheet.addEventListener('change', function (ev) {
+      if (!ev.target) return;
+      if (ev.target.id === 'avatarInput') handleAvatarFile(ev);
+      else if (ev.target.id === 'bgPicker') setChatBg(ev.target.value);
     });
     sheet.addEventListener('close', function () {
       S.openSettings = false;

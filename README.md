@@ -22,7 +22,8 @@
 - 상단 공지 1개: 메시지 메뉴에서 `공지 고정` / 배너에서 `해제`, 접고 펼치기
 - 메시지 삭제: 본인 메시지만 — 글은 `삭제된 메시지예요`로 남고, **사진 파일은 Storage 에서도 바로 삭제**
 - `사진만 삭제`: 글은 남기고 사진 파일만 Storage 에서 완전 삭제 (본인 또는 `엄마`)
-- 사진함(설정 → 사진 관리): 사진 N장 · 약 X MB, 썸네일 모아 보기, 개별 삭제(확인 창 → Storage 파일까지 실제 삭제). 본인 사진은 본인이, 엄마는 가족 사진 정리 가능
+- 사진함(설정 → 사진 관리): 사진 N장 · 약 X MB, 썸네일 모아 보기, 개별 삭제(확인 창 → Storage 파일까지 실제 삭제). 본인 사진은 본인이, 엄마는 가족 사진 정리 가능 (프로필 사진 `avatars/` 는 채팅 사진 집계에서 제외)
+- 커스텀 (설정): ① **내 프로필** — 내 이름(닉네임, 1~12자) 변경 · 프로필 사진 등록/교체/제거(정사각형 가운데 크롭 → 256×256 JPEG, 가족 모두의 말풍선·상단 버튼·우리 가족 목록에 서명 URL + blob 캐시로 표시, 이전 사진 파일은 Storage 에서도 삭제) ② **단톡방 이름**(1~20자, 가족 누구나) — 헤더·문서 title·푸시 알림 제목에 반영 ③ **화면 / 배경색** — 저자극 프리셋 6종(민트·오트밀·스카이·라벤더·피치·화이트) + 직접 고르기(color picker) + 기본색으로 초기화, `localStorage` 즉시 반영 + `mt_members.chat_bg` 서버 저장, 다크 테마에서는 어두운 톤으로 자동 톤다운
 - 메시지 검색: 돋보기 → 키워드 필터·하이라이트·개수
 - 디자인: 저자극 소프트 민트·그린 + 연노랑 포인트(light/dark, 기기 설정/밝게/어둡게), NanumSquareRound 자체 호스팅, 320~1024px 대응
 - 채팅 화면 높이: `html, body` 잠금(`position: fixed; inset: 0; overflow: hidden`) + `#app` flex column(헤더·공지·입력창 `flex: 0 0 auto`, 메시지 영역 `flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain`)로 입력창을 바닥에 고정. `visualViewport`는 **입력창에 focus가 있고 `innerHeight - vv.height > 120`(키보드 열림)일 때만** `--app-h`/`--app-top`으로 줄이고, blur·focusout·키보드 닫힘·`scroll`이면 무조건 `100%`/`top: 0` 복귀 + `window.scrollTo(0,0)` 보정
@@ -41,10 +42,11 @@ assets/icon*.png, icon.svg 앱 아이콘
 api/_lib.js                서버리스 공용 도구 (Supabase RPC·Storage 서명/삭제/목록)
 api/_push.js               웹 푸시 발송 도우미 (web-push · VAPID · 404/410 구독 정리)
 api/auth.js                roles · signup · login · logout · me · change_password
-api/chat.js                list · send(푸시 발송 · reply_to_id) · delete · delete_photo · react · pin · photo_upload_url · photo_urls · photos
+api/chat.js                list · send(푸시 발송 · reply_to_id) · delete · delete_photo · react · pin · photo_upload_url · photo_urls · photos · room_name · my_name · chat_bg · avatar_upload_url · avatar_set · avatar_remove
 api/push.js                key · subscribe · unsubscribe · read · unread · test
 supabase/mt-schema.sql     mt_* 테이블 · RPC · RLS/권한 · 비공개 버킷 (재실행 안전)
 supabase/mt-migration-v2-push.sql  v2 마이그레이션: last_read_message_id · mt_push_subscriptions · 푸시/읽음 RPC · reply_to_id (재실행 안전)
+supabase/mt-migration-v3-custom.sql v3 마이그레이션: room_name · avatar_path · chat_bg · mt_set_room_name/mt_set_my_name/mt_set_chat_bg/mt_set_avatar · mt_chat_list/mt_message_json/mt_list_push_targets 갱신 (재실행 안전)
 ```
 
 ### 보안
@@ -122,6 +124,17 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 - VAPID: `web-push` `generateVAPIDKeys()` 로 만든 새 쌍을 Vercel 환경변수에만 등록(`VAPID_PUBLIC_KEY` plain · `VAPID_PRIVATE_KEY` encrypted · `VAPID_SUBJECT` plain, production/preview/development). 실제 키로 `web-push.sendNotification` → httpbin 200/410/404 응답 확인(410/404 정리 경로).
 - DB: `mt_members.last_read_message_id` · `mt_push_subscriptions`(RLS, anon/authenticated 권한 0, service_role 만) · RPC 8개 + `reply_to_id` 적용·재실행 안전 확인. 기존 `mt_*` 데이터 보존, `studies`·`hy_*` 무접촉.
 - 스크린샷 `mt-push-settings.png`(390 설정 알림 섹션)·`mt-reply.png`(390 답장 미리보기 바 + 인용 블록).
+
+## 커스텀 기능 · iOS 푸시 배너 보강 (2026-12-24)
+
+- DB `mt-migration-v3-custom.sql`(재실행 2회 안전): `mt_settings.room_name text not null default '마음자람 톡'`, `mt_members.avatar_path text`, `mt_members.chat_bg text` 추가 + `mt_member_json`(avatar_path·chat_bg) · `mt_message_json`(avatar_path) · `mt_chat_list`(room_name·가족 avatar_path) · `mt_list_push_targets`(room_name) 갱신, RPC `mt_set_room_name`(1~20자·가족 누구나) · `mt_set_my_name`(1~12자) · `mt_set_chat_bg`(#rrggbb·빈 값 초기화) · `mt_set_avatar`(본인 `avatars/<id>-<slug>.jpg` 만·이전 경로 반환) — 전부 service_role 전용, 기존 가족 데이터 무수정
+- 프로필 사진: 클라이언트 `compressAvatar`(정사각형 가운데 크롭 → 256×256 JPEG quality 0.82→필요 시 ≤45KB, 보통 15~30KB) → `avatar_upload_url` 서명 업로드 → PUT → `avatar_set`(이전 파일 Storage 실제 삭제) / `avatar_remove`. 보기 URL 은 `photo_urls` 가 `avatars/` 경로도 서명 → 기존 blob 캐시로 깜빡임 없음. 잘못된 경로는 API·SQL 양쪽에서 차단
+- 사진함(`photos`)은 `mt_photos_list`(메시지 사진만) 그대로 집계 — 아바타 파일 크기 제외
+- 배경색: 프리셋 6종(`#eef7f3 #f6f2ea #eaf2fb #f2eef9 #fcf0ea #f7f9f8`) + `<input type="color">` + `기본색으로`, `--chat-bg` 로 `.chat-screen`/`.msg-scroll` 즉시 반영, 다크 테마에서는 `mixHex` 로 어두운 톤(약 86% dark blend)
+- 단톡방 이름·내 이름·프로필 사진·배경색 모두 3.5초 폴링으로 가족 모두의 화면에 반영. 이름을 바꾸면 말풍선 `.who` · 답장 인용 `reply_sender_name` · 공지 작성자 · 우리 가족 목록 · 사진함 · 푸시 body(보낸 사람) 모두 새 이름, 아바타 기본 글자는 새 이름 첫 글자로 갱신
+- iOS 푸시 배너: `sw.js` `showNotification` 옵션에 **`renotify: true`** + tag 없으면 `mt-msg-<id|ts>` 고유 tag. `api/_push.js` 는 새 메시지 `tag: 'mt-msg-<message id>'`, 테스트 `tag: 'mt-test-<Date.now()>'`, 제목은 `room_name`. `setAppBadge(unreadCount)`/`clearAppBadge()` 기존 동작 유지
+- 검증(API 모킹, 실제 `mt_*` 무접촉): `test_custom.py` **86/86** — 프리셋 6종·직접 고르기·기본색 초기화·새로고침 유지·다크 톤다운, 단톡방 이름 헤더/title/다른 가족 폴링 반영, 내 이름 말풍선·답장 인용·가족 목록·기본 글자, 프로필 사진 256×256 가운데 크롭 JPEG(업로드 바이트 검증)·상단/말풍선/가족 목록 표시·교체·제거·새로고침 유지, 320/390/768/1024 넘침·겹침 0, 콘솔 오류 0, sw.js `renotify`·고유 tag 단위 검증 · `test_push_node.js` **48/48** · 회귀 `test_composer.py` **95/95** · `test_kb_lastmsg.py` **96/96** · `test_reply.py` **29/29** · `test_push.py` **46/46**
+- 스크린샷 `mt-custom-settings.png`(390, 설정의 내 프로필·이름·방 이름·배경색) · `mt-custom-chat.png`(390, 바뀐 방 이름·배경색·프로필 사진·이름·답장 인용)
 
 ### 스크린샷 (`screenshots/`)
 
