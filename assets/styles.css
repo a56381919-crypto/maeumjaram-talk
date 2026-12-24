@@ -39,11 +39,12 @@
   --accent: #35c293;
   --btn-bg: #2f8f6f;
   --btn-text: #ffffff;
-  --my-bubble: #cdeede;
-  --my-border: #b2e2cd;
-  --my-text: #12352a;
-  --other-bubble: #ffffff;
-  --other-border: #d6eae1;
+  /* 내 말풍선: 부드러운 연노랑 / 다른 사람 말풍선: 기존 내 말풍선이던 연민트 */
+  --my-bubble: #fff3bf;
+  --my-border: #f0dfa0;
+  --my-text: #24332d;
+  --other-bubble: #cdeede;
+  --other-border: #b2e2cd;
   --danger: #d55b4a;
   --danger-soft: #fcebe8;
   --shadow: 0 10px 30px rgba(22, 84, 64, 0.10);
@@ -69,11 +70,11 @@
   --accent: #4ecfa1;
   --btn-bg: #5fd3a7;
   --btn-text: #06251b;
-  --my-bubble: #1f4d3f;
-  --my-border: #2c6a56;
-  --my-text: #e9f8f2;
-  --other-bubble: #173028;
-  --other-border: #2a4d41;
+  --my-bubble: #4a4221;
+  --my-border: #6b5f2f;
+  --my-text: #f7f0d2;
+  --other-bubble: #1f4639;
+  --other-border: #2c6a56;
   --danger: #f08a7a;
   --danger-soft: #3a2521;
   --shadow: 0 10px 30px rgba(0, 0, 0, 0.38);
@@ -86,17 +87,23 @@
 html, body {
   margin: 0;
   padding: 0;
+  width: 100%;
   height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
   -webkit-text-size-adjust: 100%;
 }
 
 body {
+  /* iOS Safari/PWA 바운스·바깥 스크롤로 화면이 밀리지 않도록 뷰포트에 고정 */
+  position: fixed;
+  inset: 0;
   font-family: 'NanumSquareRound', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif;
   background: var(--bg-deep);
   color: var(--text);
   font-size: 15px;
   line-height: 1.45;
-  overflow-x: hidden;
+  overflow: hidden;
   overscroll-behavior: none;
 }
 
@@ -112,13 +119,24 @@ img { max-width: 100%; }
 #app {
   width: 100%;
   max-width: 1024px;
-  height: var(--app-h, 100dvh);
+  /* 키보드가 없을 때는 항상 body(뷰포트) 꽉 채움 — visualViewport 높이를 그대로 쓰지 않음 */
+  height: var(--app-h, 100%);
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   background: var(--bg);
   position: relative;
   overflow: hidden;
+}
+/* 키보드가 확실히 열렸을 때만(입력창 focus + 높이 차이 큼) 보이는 영역에 맞춰 고정 */
+html.kb-open #app {
+  position: fixed;
+  top: var(--app-top, 0px);
+  left: 0;
+  right: 0;
+  height: var(--app-h, 100%);
+  margin: 0 auto;
+  z-index: 1;
 }
 @media (min-width: 1025px) {
   #app { box-shadow: 0 0 0 1px var(--line-soft); }
@@ -283,11 +301,12 @@ img { max-width: 100%; }
 /* ─────────────────────────── 채팅 화면 ─────────────────────────── */
 
 .chat-screen {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   position: relative;
+  overflow: hidden;
 }
 
 .topbar {
@@ -298,7 +317,7 @@ img { max-width: 100%; }
   background: var(--surface);
   border-bottom: 1px solid var(--line-soft);
   z-index: 6;
-  flex-shrink: 0;
+  flex: 0 0 auto;
 }
 .top-brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
 .top-logo { width: 34px; height: 34px; flex-shrink: 0; }
@@ -357,7 +376,7 @@ img { max-width: 100%; }
 }
 
 /* 상단 공지 배너 */
-.pin-wrap { padding: 8px 12px 0; flex-shrink: 0; }
+.pin-wrap { padding: 8px 12px 0; flex: 0 0 auto; }
 .pin-banner {
   display: flex;
   align-items: flex-start;
@@ -408,7 +427,7 @@ img { max-width: 100%; }
 .pin-off:hover { background: var(--brand-soft); }
 
 /* 검색 바 */
-.search-wrap { padding: 8px 12px 0; flex-shrink: 0; }
+.search-wrap { padding: 8px 12px 0; flex: 0 0 auto; }
 .search-bar {
   display: flex;
   align-items: center;
@@ -442,11 +461,12 @@ img { max-width: 100%; }
 
 /* 메시지 영역 */
 .msg-scroll {
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
   padding: 12px 12px 6px;
   scroll-behavior: auto;
   background:
@@ -675,12 +695,12 @@ img { max-width: 100%; }
   box-shadow: var(--shadow);
 }
 
-/* 입력창 */
+/* 입력창 — flex 바닥에 단단히 고정 (fixed/bottom/transform 으로 띄우지 않음) */
 .composer {
-  flex-shrink: 0;
+  flex: 0 0 auto;
   background: var(--surface);
   border-top: 1px solid var(--line-soft);
-  padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+  padding: 8px 10px max(10px, env(safe-area-inset-bottom));
   display: flex;
   flex-direction: column;
   gap: 6px;

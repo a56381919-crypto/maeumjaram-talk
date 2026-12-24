@@ -15,7 +15,7 @@
 
 ## 기능
 
-- 가족 단톡방 1개: 날짜 구분선, 내 말풍선(오른쪽 연민트) · 가족 말풍선(왼쪽 흰 카드), 보낸 시각, 링크 자동 연결, 긴 글 줄바꿈
+- 가족 단톡방 1개: 날짜 구분선, 내 말풍선(오른쪽 연노랑) · 가족 말풍선(왼쪽 연민트), 보낸 시각, 링크 자동 연결, 긴 글 줄바꿈
 - 실시간 반영: 3.5초 폴링 + 탭 복귀 시 즉시 갱신 + 보낼 때 낙관적 표시(보내는 중…) — 바뀐 내용이 있을 때만 다시 그림
 - 사진: 고르면 클라이언트에서 최대 1280px JPEG 로 압축 → 비공개 버킷 `mt-chat-photos` 에 서명 업로드 URL 로 직접 업로드 → 말풍선 썸네일 → 누르면 전체 화면 보기(라이트박스)
 - 이모지 반응: `❤️ 👍 😊 😂 🎉` 토글 (누가 눌렀는지 색 점·이름으로 표시)
@@ -24,7 +24,8 @@
 - `사진만 삭제`: 글은 남기고 사진 파일만 Storage 에서 완전 삭제 (본인 또는 `엄마`)
 - 사진함(설정 → 사진 관리): 사진 N장 · 약 X MB, 썸네일 모아 보기, 개별 삭제(확인 창 → Storage 파일까지 실제 삭제). 본인 사진은 본인이, 엄마는 가족 사진 정리 가능
 - 메시지 검색: 돋보기 → 키워드 필터·하이라이트·개수
-- 디자인: 저자극 소프트 민트·그린 팔레트(light/dark, 기기 설정/밝게/어둡게), NanumSquareRound 자체 호스팅, 320~1024px 대응(`100dvh`, `visualViewport`, `safe-area-inset-bottom`)
+- 디자인: 저자극 소프트 민트·그린 + 연노랑 포인트(light/dark, 기기 설정/밝게/어둡게), NanumSquareRound 자체 호스팅, 320~1024px 대응
+- 채팅 화면 높이: `html, body` 잠금(`position: fixed; inset: 0; overflow: hidden`) + `#app` flex column(헤더·공지·입력창 `flex: 0 0 auto`, 메시지 영역 `flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain`)로 입력창을 바닥에 고정. `visualViewport`는 **입력창에 focus가 있고 `innerHeight - vv.height > 120`(키보드 열림)일 때만** `--app-h`/`--app-top`으로 줄이고, blur·focusout·키보드 닫힘·`scroll`이면 무조건 `100%`/`top: 0` 복귀 + `window.scrollTo(0,0)` 보정
 - PWA: `manifest.json`, 말풍선+하트 아이콘(180·192·512·SVG), `apple-mobile-web-app-title` `"마음자람 톡"`
 
 ## 구조
@@ -60,6 +61,15 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 ```
 
 테스트 계정·메시지·사진은 검증 후 `work/maeumjaram-talk/reset_db.py` 로 모두 지웠습니다.
+
+## 입력창 고정·말풍선 색 수정 (2026-12-24)
+
+- 증상: iOS Safari/홈 화면 앱에서 채팅 입력창이 화면 아래에 붙지 않고 둥둥 떠다님
+- 원인: `syncVH()`가 `visualViewport.resize/scroll`마다 무조건 `--app-h = visualViewport.height`를 덮어쓰고(키보드 닫힘·바운스·URL바 변화 중간값까지), `offsetTop`을 무시했으며, `body`가 스크롤/바운스될 수 있었음
+- 수정: 위 "채팅 화면 높이" 구조 + 키보드 열림일 때만 높이 축소·`offsetTop` 보정, 그 외 100% 고정
+- 말풍선: 내 말풍선 연노랑(라이트 `#fff3bf`/`#f0dfa0`/`#24332d`, 다크 `#4a4221`/`#6b5f2f`/`#f7f0d2`), 다른 사람 말풍선 연민트(라이트 `#cdeede`/`#b2e2cd`, 다크 `#1f4639`/`#2c6a56`) — 사진 캡션 말풍선·반응에도 동일 적용
+- 검증(`work/maeumjaram-talk/test_composer.py`, API 모킹): **95/95 통과** — 320/390/768/1024px에서 입력창 하단−`innerHeight` 오차 0px, 키보드 열림(vv 500)→offsetTop 변화(90→0)→높이 변화→닫힘→5회 반복→전송·스크롤→offsetTop 흔들림 뒤에도 하단 오차 0px·변수 누적 없음, 라이트/다크 말풍선 색 계산값 일치
+- 스크린샷: `screenshots/mt-composer-fixed.png`
 
 ## 검증 결과 (2026-12-24)
 

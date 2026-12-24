@@ -190,9 +190,60 @@
       btns[i].setAttribute('aria-pressed', btns[i].getAttribute('data-v') === v ? 'true' : 'false');
     }
   }
+  /* 화면 높이: 평소에는 body(뷰포트) 100% 그대로. 키보드가 확실히 열렸을 때만
+     (입력창 focus + innerHeight 와 visualViewport 높이 차이가 120px 초과) 보이는
+     영역 높이로 줄이고, 닫히거나 focus 가 없으면 무조건 100% / top 0 으로 복귀. */
+  var vvRaf = 0;
+  var vvTimers = [];
+  function typingFocused() {
+    var el = document.activeElement;
+    if (!el) return false;
+    if (el.id === 'msgInput') return true;
+    var tag = (el.tagName || '').toLowerCase();
+    if (tag === 'textarea') return true;
+    if (tag === 'input') {
+      var t = (el.type || 'text').toLowerCase();
+      return t !== 'file' && t !== 'checkbox' && t !== 'radio' && t !== 'button' && t !== 'submit' && t !== 'hidden';
+    }
+    return false;
+  }
+  function resetViewport() {
+    var root = document.documentElement;
+    root.style.removeProperty('--app-h');
+    root.style.removeProperty('--app-top');
+    root.classList.remove('kb-open');
+    try {
+      if (window.scrollY || window.pageYOffset || root.scrollTop || (document.body && document.body.scrollTop)) window.scrollTo(0, 0);
+    } catch (e) {}
+  }
+  function applyVH() {
+    var root = document.documentElement;
+    var vv = window.visualViewport;
+    if (!vv) { resetViewport(); return; }
+    var ih = window.innerHeight || root.clientHeight || 0;
+    var vh = vv.height || ih;
+    var gap = ih - vh;
+    if (typingFocused() && gap > 120) {
+      var h = Math.max(200, Math.round(vh));
+      var top = Math.max(0, Math.round(vv.offsetTop || 0));
+      root.style.setProperty('--app-h', h + 'px');
+      root.style.setProperty('--app-top', top + 'px');
+      root.classList.add('kb-open');
+    } else {
+      resetViewport();
+    }
+  }
   function syncVH() {
-    var h = (window.visualViewport && window.visualViewport.height) || window.innerHeight;
-    document.documentElement.style.setProperty('--app-h', Math.round(h) + 'px');
+    if (vvRaf) return;
+    var run = function () { vvRaf = 0; applyVH(); };
+    if (window.requestAnimationFrame) vvRaf = window.requestAnimationFrame(run) || 1;
+    else { vvRaf = 1; setTimeout(run, 16); }
+  }
+  /* 키보드 애니메이션·blur 직후 지연 이벤트까지 몇 번 더 보정 */
+  function syncVHSoon() {
+    applyVH();
+    for (var i = 0; i < vvTimers.length; i++) clearTimeout(vvTimers[i]);
+    vvTimers = [80, 200, 380].map(function (ms) { return setTimeout(function () { applyVH(); }, ms); });
   }
 
   /* ───────────── 부팅 ───────────── */
@@ -1420,7 +1471,16 @@
 
     // 화면 높이·복귀
     window.addEventListener('resize', syncVH);
-    window.addEventListener('orientationchange', function () { setTimeout(syncVH, 120); });
+    window.addEventListener('orientationchange', function () { syncVHSoon(); });
+    window.addEventListener('pageshow', function () { syncVHSoon(); });
+    // 페이지 자체가 밀리면( iOS 바운스·포커스 스크롤 ) 즉시 0으로 되돌림
+    window.addEventListener('scroll', function () {
+      if (!document.documentElement.classList.contains('kb-open') && (window.scrollY || window.pageYOffset)) {
+        try { window.scrollTo(0, 0); } catch (e) {}
+      }
+    }, { passive: true });
+    document.addEventListener('focusin', function () { syncVHSoon(); });
+    document.addEventListener('focusout', function () { setTimeout(syncVHSoon, 0); });
     if (window.visualViewport) {
       window.visualViewport.addEventListener('resize', syncVH);
       window.visualViewport.addEventListener('scroll', syncVH);
