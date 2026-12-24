@@ -19,7 +19,10 @@
 - 실시간 반영: 3.5초 폴링 + 탭 복귀 시 즉시 갱신 + 보낼 때 낙관적 표시(보내는 중…) — 바뀐 내용이 있을 때만 다시 그림
 - 사진: 고르면 클라이언트에서 최대 1280px JPEG 로 압축 → 비공개 버킷 `mt-chat-photos` 에 서명 업로드 URL 로 직접 업로드 → 말풍선 썸네일 → 누르면 전체 화면 보기(라이트박스)
 - 이모지 반응: `❤️ 👍 😊 😂 🎉` 토글 (누가 눌렀는지 색 점·이름으로 표시)
-- 상단 공지 1개: 메시지 메뉴에서 `공지 고정` / 배너에서 `해제`, 접고 펼치기
+- 상단 공지 1개: 메시지 메뉴에서 `공지 고정` / 배너에서 `수정`·`해제`, 접고 펼치기(localStorage 로 기기별 기억) + **설정 → 공지** 또는 배너 `수정`에서 메시지를 거치지 않고 직접 작성·수정·해제(최대 200자)
+- 안 읽은 가족 수: 카톡처럼 각 메시지 시각 옆에 `3 → 2 → 1 → 사라짐` (서버 `unread_count`·`members_read`, 가족이 읽으면 3.5초 폴링으로 줄어듦)
+- 가족 일정: 헤더 📅 버튼 → 월간 달력(일~토, 오늘 강조, 일정 있는 날 파란 점) + 날짜별 일정 목록 + 추가·수정·삭제 (가족 4명 공용)
+- 전체 대화 삭제: 설정 맨 아래 위험 영역(엄마 계정에만) → 이중 확인 → 메시지 전체 + 채팅 사진(avatars/ 제외) Storage 실제 삭제
 - 메시지 삭제: 본인 메시지만 — 글은 `삭제된 메시지예요`로 남고, **사진 파일은 Storage 에서도 바로 삭제**
 - `사진만 삭제`: 글은 남기고 사진 파일만 Storage 에서 완전 삭제 (본인 또는 `엄마`)
 - 사진함(설정 → 사진 관리): 사진 N장 · 약 X MB, 썸네일 모아 보기, 개별 삭제(확인 창 → Storage 파일까지 실제 삭제). 본인 사진은 본인이, 엄마는 가족 사진 정리 가능 (프로필 사진 `avatars/` 는 채팅 사진 집계에서 제외)
@@ -42,11 +45,12 @@ assets/icon*.png, icon.svg 앱 아이콘
 api/_lib.js                서버리스 공용 도구 (Supabase RPC·Storage 서명/삭제/목록)
 api/_push.js               웹 푸시 발송 도우미 (web-push · VAPID · 404/410 구독 정리)
 api/auth.js                roles · signup · login · logout · me · change_password
-api/chat.js                list · send(푸시 발송 · reply_to_id) · delete · delete_photo · react · pin · photo_upload_url · photo_urls · photos · room_name · my_name · chat_bg · avatar_upload_url · avatar_set · avatar_remove
+api/chat.js                list · send(푸시 발송 · reply_to_id) · delete · delete_photo · react · pin · notice · delete_all · events · event_save · event_delete · photo_upload_url · photo_urls · photos · room_name · my_name · chat_bg · avatar_upload_url · avatar_set · avatar_remove
 api/push.js                key · subscribe · unsubscribe · read · unread · test
 supabase/mt-schema.sql     mt_* 테이블 · RPC · RLS/권한 · 비공개 버킷 (재실행 안전)
 supabase/mt-migration-v2-push.sql  v2 마이그레이션: last_read_message_id · mt_push_subscriptions · 푸시/읽음 RPC · reply_to_id (재실행 안전)
 supabase/mt-migration-v3-custom.sql v3 마이그레이션: room_name · avatar_path · chat_bg · mt_set_room_name/mt_set_my_name/mt_set_chat_bg/mt_set_avatar · mt_chat_list/mt_message_json/mt_list_push_targets 갱신 (재실행 안전)
+supabase/mt-migration-v4-features.sql v4 마이그레이션: mt_settings.notice_* · mt_events + mt_chat_delete_all/mt_set_notice/mt_events_list/mt_event_upsert/mt_event_delete · mt_message_json(unread_count)·mt_chat_list(members_read·공지 kind)·mt_chat_pin 갱신 (재실행 안전)
 ```
 
 ### 보안
@@ -136,6 +140,17 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 - 검증(API 모킹, 실제 `mt_*` 무접촉): `test_custom.py` **86/86** — 프리셋 6종·직접 고르기·기본색 초기화·새로고침 유지·다크 톤다운, 단톡방 이름 헤더/title/다른 가족 폴링 반영, 내 이름 말풍선·답장 인용·가족 목록·기본 글자, 프로필 사진 256×256 가운데 크롭 JPEG(업로드 바이트 검증)·상단/말풍선/가족 목록 표시·교체·제거·새로고침 유지, 320/390/768/1024 넘침·겹침 0, 콘솔 오류 0, sw.js `renotify`·고유 tag 단위 검증 · `test_push_node.js` **48/48** · 회귀 `test_composer.py` **95/95** · `test_kb_lastmsg.py` **96/96** · `test_reply.py` **29/29** · `test_push.py` **46/46**
 - 스크린샷 `mt-custom-settings.png`(390, 설정의 내 프로필·이름·방 이름·배경색) · `mt-custom-chat.png`(390, 바뀐 방 이름·배경색·프로필 사진·이름·답장 인용)
 - 배포 검증(커밋 `babe576`): Vercel 자동 배포 READY · 배포 정적 파일 **14/14 SHA-256 일치** · 배포본 미러로 `test_custom` **86/86** · `test_push` **46/46** · `test_composer` **95/95** · `test_kb_lastmsg` **96/96** · `test_reply` **29/29** 재통과 · 실서비스 새 액션(`room_name·my_name·chat_bg·avatar_upload_url·avatar_set·avatar_remove·photo_urls`) 모두 토큰 없음/가짜 토큰 `unauthorized` · DB `mt_migration v3` 재실행 2회 안전, 기존 가족 데이터(구성원 4명·이름·메시지) 무손상 (가족 사용으로 메시지·읽음 위치·구독만 자연 증가) · 임시 Supabase PAT·vault 시크릿 삭제
+
+## v4 기능 — 전체 대화 삭제·공지 배너·상태 표시 제거·안 읽은 숫자·가족 일정 (2026-12-24)
+
+- **전체 대화 삭제**: `설정` 맨 아래 `위험 영역`(엄마 계정에만 표시) → `전체 대화 삭제` → 1차 확인(대화 N개 안내, `다음`) → 2차 확인(`정말 모든 대화와 사진을 삭제할까요? 되돌릴 수 없어요.`, `전체 대화 삭제`). 서버 `mt_chat_delete_all` 이 `role = 'mom'` 을 다시 검증하고 `mt_messages` 전체 삭제 + 메시지 고정 해제 + 사진 경로 반환 → API 가 `mt-chat-photos` 의 채팅 사진(메시지 사진 + 버킷에 남은 고아 파일, **`avatars/` 는 제외**)을 Storage 에서 실제 삭제(`storageDeleteMany`, 100개씩 묶음·실패 시 개별 재시도). 화면은 즉시 `아직 대화가 없어요` 로 비워진다
+- **공지 배너(접고 펴기 + 직접 작성)**: 평소엔 `📣/📌 공지` 배지 + 내용 1줄 말줄임 + `펼치기 ▾` 로 접혀 있고, 탭하면 전체 내용 + 작성자/날짜 + `접기 ▴` / `수정` / `해제`. 접고/펴기 상태는 기기별 `localStorage`(`mt.notice.open.v1`)에 기억. 메시지 메뉴 `공지 고정` 은 그대로, **설정 → 공지** 또는 배너 `수정`에서 직접 작성·수정(1~200자, 빈 값은 해제) — `mt_settings.notice_text/notice_by_role/notice_at/notice_updated_at` 에 저장하고 메시지 고정과 서로 하나만 유지(고정하면 다른 쪽을 비움). `mt_chat_list.pinned` 는 `kind: 'notice' | 'message'` 로 구분해 반환
+- **상태 표시 제거**: 헤더의 `● 실시간 연결됨`/연결 끊김 문구, 우리 가족 목록의 `접속 중`/`오프라인` 과 초록 온라인 점(`.presence`)을 모두 제거. 내부 3.5초 폴링·웹 푸시·오류 토스트는 그대로
+- **카톡식 안 읽은 가족 수**: `mt_message_json.unread_count` = 보낸 사람을 뺀 가족 중 `last_read_message_id < 메시지 id` 인 사람 수(삭제 메시지는 0), `mt_chat_list.members_read`([{id, role, display_name, last_read_message_id}]). 메시지 시각 옆에 노란 톤의 작은 숫자로 표시하고 0명이면 사라짐 — 다른 가족이 읽으면 다음 폴링(3.5초)에 `3 → 2 → 1 → 사라짐`
+- **가족 일정 달력**: 헤더 오른쪽 `일정` 아이콘(`#calBtn`) → 바텀시트/큰 창 달력. `◀ 2026년 12월 ▶` 월 이동·`오늘`, 일~토 7열(42칸), 오늘 강조, 일정 있는 날 파란 점(`.cal-dot`), 날짜를 탭하면 그날 일정 시간순 목록(시간·제목·메모·작성자 + `수정`·`삭제`) + `+ 일정 추가` 폼(제목·날짜·시작/종료 시간·메모, 360px 이하에선 시간 칸 세로 배치). 가족 4명 모두 같은 달력을 보고 추가·수정·삭제(가족 누구나) — `mt_events`(RLS·service_role 전용) + `mt_events_list`/`mt_event_upsert`/`mt_event_delete`
+- **DB** `mt-migration-v4-features.sql`: 재실행 2회 안전 확인, 기존 가족 데이터 무수정. SQL RPC 는 `BEGIN … ROLLBACK` 트랜잭션으로 검증(공지 작성·수정·해제·200자 제한·메시지 고정 교체, 아빠 `delete_all` `forbidden`·엄마 성공·사진 경로 반환·고정 해제, 일정 추가/수정/삭제·정렬·유효성 코드, `unread_count` 실제 가족 `last_read_message_id` 와 전수 일치, anon/authenticated 실행 권한 0)
+- **검증(API 모킹 — 실제 `mt_*` 무접촉)**: `test_v4.py` **127/127** (로컬) — 위 5기능 전 흐름·폴링 감소·새로고침 유지·320/390/768/1024 가로 넘침·겹침 0·콘솔 오류 0. `test_v4_node.js` **23/23** (chat.js 새 액션·`storageDeleteMany` 묶음/개별·avatars 제외). 회귀: `test_composer` **95/95** · `test_kb_lastmsg` **96/96** · `test_reply` **29/29** · `test_push` **46/46** · `test_custom` **86/86** · `test_push_node.js` **48/48**
+- **스크린샷**: `screenshots/mt-v4-chat.png`(390, 펼친 공지 배너 + 안 읽은 숫자 + 깔끔한 헤더) · `mt-v4-chat-collapsed.png`(접힌 배너) · `mt-v4-calendar.png`(가족 일정 달력 + 파란 점 + 그날 일정) · `mt-v4-settings.png`(접속 표시 없는 우리 가족 + 공지 + 맨 아래 전체 대화 삭제)
 
 ### 스크린샷 (`screenshots/`)
 

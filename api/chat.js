@@ -107,6 +107,71 @@ module.exports = L.handle(async function (body) {
     return await L.rpc('mt_chat_pin', { p_token: token, p_id: id, p_pin: pin });
   }
 
+  // 공지 직접 작성·수정·해제 (빈 text 는 해제)
+  if (action === 'notice') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    return await L.rpc('mt_set_notice', { p_token: token, p_text: L.str(body.text).slice(0, 600) });
+  }
+
+  // 전체 대화 삭제 (엄마 전용 — 서버 RPC 가 role 검증). DB 를 먼저 비우고
+  // 채팅 사진(mt-chat-photos, avatars/ 제외)을 Storage 에서도 실제로 지운다.
+  if (action === 'delete_all') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    const out = await L.rpc('mt_chat_delete_all', { p_token: token });
+    if (out && out.ok) {
+      const paths = [];
+      function addPath(raw) {
+        const s = L.str(raw);
+        if (PHOTO_PATH_RE.test(s) && paths.indexOf(s) < 0) paths.push(s);
+      }
+      (out.photo_paths || []).forEach(addPath);
+      let listed = {};
+      try { listed = await L.storageListAll(); } catch (e) { listed = {}; }
+      Object.keys(listed).forEach(function (p) {
+        if (p.indexOf('avatars/') === 0 || p === 'avatars') return;
+        addPath(p);
+      });
+      try {
+        const r = await L.storageDeleteMany(paths);
+        out.photos_deleted = r.deleted;
+        out.photos_failed = r.failed;
+      } catch (e) {
+        out.photos_deleted = 0;
+        out.photos_failed = paths.length;
+      }
+      delete out.photo_paths;
+    }
+    return out;
+  }
+
+  // 가족 일정 (가족 모두가 함께 보고 추가·수정·삭제)
+  if (action === 'events') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    return await L.rpc('mt_events_list', { p_token: token });
+  }
+
+  if (action === 'event_save') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    const args = {
+      p_token: token,
+      p_title: L.str(body.title).slice(0, 200),
+      p_event_date: L.str(body.event_date).slice(0, 20),
+      p_start_time: L.str(body.start_time).slice(0, 10) || null,
+      p_end_time: L.str(body.end_time).slice(0, 10) || null,
+      p_memo: L.str(body.memo).slice(0, 600)
+    };
+    const id = intId(body.id);
+    if (id) args.p_id = id;
+    return await L.rpc('mt_event_upsert', args);
+  }
+
+  if (action === 'event_delete') {
+    if (!token) return { ok: false, code: 'unauthorized' };
+    const id = intId(body.id);
+    if (!id) return { ok: false, code: 'bad_request' };
+    return await L.rpc('mt_event_delete', { p_token: token, p_id: id });
+  }
+
   if (action === 'photo_upload_url') {
     if (!token) return { ok: false, code: 'unauthorized' };
     const me = await L.rpc('mt_auth_me', { p_token: token });

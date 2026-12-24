@@ -153,6 +153,35 @@ async function storageDelete(path) {
   return true;
 }
 
+// 여러 파일 한 번에 삭제(100개씩 묶어서, 실패하면 한 장씩 재시도).
+// 프로필 사진(avatars/…)은 절대 지우지 않는다.
+async function storageDeleteMany(paths) {
+  const out = { deleted: 0, failed: 0 };
+  const list = (Array.isArray(paths) ? paths : []).filter(function (p) {
+    return typeof p === 'string' && p && p.indexOf('avatars/') !== 0 && p !== 'avatars';
+  });
+  if (!list.length) return out;
+  const chunk = 100;
+  for (let i = 0; i < list.length; i += chunk) {
+    const part = list.slice(i, i + chunk);
+    let ok = false;
+    try {
+      const r = await fetch(SB + '/storage/v1/object/' + BUCKET, {
+        method: 'DELETE',
+        headers: sbHeaders(),
+        body: JSON.stringify({ prefixes: part })
+      });
+      if (r.ok) ok = true;
+    } catch (e) { ok = false; }
+    if (ok) { out.deleted += part.length; continue; }
+    for (const p of part) {
+      try { if (await storageDelete(p)) out.deleted++; else out.failed++; }
+      catch (e) { out.failed++; }
+    }
+  }
+  return out;
+}
+
 // 버킷 전체 객체 목록(이름 → 크기, 만들어진 시각)
 async function storageListAll() {
   const out = {};
@@ -210,5 +239,6 @@ module.exports = {
   readBody: readBody, json: json, str: str, bool: bool, rpc: rpc,
   storageSignUrl: storageSignUrl, storageSignUrls: storageSignUrls,
   storageSignedUploadUrl: storageSignedUploadUrl, storageDelete: storageDelete,
+  storageDeleteMany: storageDeleteMany,
   storageListAll: storageListAll, handle: handle
 };

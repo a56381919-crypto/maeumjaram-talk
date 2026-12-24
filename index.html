@@ -47,6 +47,32 @@
 
 <dialog id="sheet" aria-label="설정"></dialog>
 
+<dialog id="noticeDlg" class="notice-dlg" aria-labelledby="noticeDlgTitle">
+  <div class="notice-card">
+    <div class="sheet-head">
+      <h2 id="noticeDlgTitle">공지 쓰기</h2>
+      <button class="sheet-close" id="noticeClose" type="button" aria-label="공지 창 닫기">
+        <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <form id="noticeForm" novalidate>
+      <label class="notice-label" for="noticeInput">공지 내용</label>
+      <textarea id="noticeInput" maxlength="200" rows="4" placeholder="가족에게 알릴 공지를 적어 주세요 (최대 200자)"></textarea>
+      <div class="notice-meta-row">
+        <span class="hint" id="noticeHint">최대 200자</span>
+        <span class="notice-count"><b id="noticeCount">0</b>/200</span>
+      </div>
+      <p class="form-msg" id="noticeMsg" role="alert"></p>
+      <div class="notice-btns">
+        <button type="button" class="cf-cancel" id="noticeCancel">취소</button>
+        <button type="submit" class="btn-primary" id="noticeSave">공지 올리기</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="calendarDlg" class="calendar-dlg" aria-label="가족 일정"></dialog>
+
 <div id="toast" hidden role="status" aria-live="polite"></div>
 
 <noscript><p style="padding:20px;font-family:sans-serif">이 앱을 쓰려면 브라우저에서 자바스크립트를 켜 주세요.</p></noscript>
