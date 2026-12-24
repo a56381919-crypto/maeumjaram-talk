@@ -117,7 +117,11 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
 - 실서비스(https://maeumjaram-talk.vercel.app)를 실제 브라우저로도 확인: 로그인 → 사진 2장이 blob URL 로 정상 표시(CORS 정상) → 로그아웃 후 정리된 로그인 화면
 - 검증 후 정리: `mt_members 0 · mt_sessions 0 · mt_messages 0 · mt-chat-photos 객체 0 · 공지 해제`, 임시 Supabase PAT · Vercel 토큰 · vault 시크릿 삭제. 기존 `studies` · `study_*` · `hy_*` 무사.
 
-- 웹 푸시·답장·안드로이드 전송 검증(2026-12-24): `test_push_node.js` **31/31**, `test_push.py` **46/46**, `test_reply.py` **29/29**, 회귀 `test_composer.py` **95/95** · `test_kb_lastmsg.py` **96/96** 통과. 스크린샷 `mt-push-settings.png`(390 설정 알림 섹션)·`mt-reply.png`(390 답장 미리보기 바 + 인용 블록).
+- 웹 푸시·답장·안드로이드 전송 검증(2026-12-24, 커밋 `b6f8d9d` · `ad57346`): `test_push_node.js` **31/31** · `test_push.py` 로컬 **46/46** · `test_reply.py` 로컬 **29/29** · `test_composer.py` **95/95** · `test_kb_lastmsg.py` **96/96**. 배포 정적 파일 미러로도 `test_push` 46/46 · `test_reply` 29/29 · `test_composer` 95/95 · `test_kb_lastmsg` 96/96 통과.
+- 배포본 확인: 정적 파일 14개 SHA-256 전부 일치, `sw.js` `200 application/javascript`(`max-age=0, must-revalidate`), `GET/POST /api/push?action=key` 가 `enabled:true` 와 VAPID 공개키(비밀값 없음) 반환, 토큰 없는 push 액션 전부 `unauthorized`.
+- VAPID: `web-push` `generateVAPIDKeys()` 로 만든 새 쌍을 Vercel 환경변수에만 등록(`VAPID_PUBLIC_KEY` plain · `VAPID_PRIVATE_KEY` encrypted · `VAPID_SUBJECT` plain, production/preview/development). 실제 키로 `web-push.sendNotification` → httpbin 200/410/404 응답 확인(410/404 정리 경로).
+- DB: `mt_members.last_read_message_id` · `mt_push_subscriptions`(RLS, anon/authenticated 권한 0, service_role 만) · RPC 8개 + `reply_to_id` 적용·재실행 안전 확인. 기존 `mt_*` 데이터 보존, `studies`·`hy_*` 무접촉.
+- 스크린샷 `mt-push-settings.png`(390 설정 알림 섹션)·`mt-reply.png`(390 답장 미리보기 바 + 인용 블록).
 
 ### 스크린샷 (`screenshots/`)
 
