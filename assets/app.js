@@ -1266,6 +1266,7 @@
     try { await api('/api/auth', { action: 'logout', token: S.token }); } catch (e) {}
     S.token = '';
     S.me = null;
+    try { localStorage.removeItem(TOKEN_KEY); } catch (e) {}
     stopPolling();
     closeMenu();
     closeConfirm();
