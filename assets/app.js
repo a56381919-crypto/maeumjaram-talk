@@ -711,14 +711,14 @@
   function photoSrc(path) {
     if (!path) return '';
     if (S.blobUrls[path]) return S.blobUrls[path];
-    if (S.blobFail[path] && S.urls[path]) return S.urls[path].url;
+    if (S.blobFail[path] === 'cors' && S.urls[path]) return S.urls[path].url;
     return '';
   }
   function downloadBlob(path, url) {
     if (S.blobUrls[path] || S.blobPending[path]) return;
     S.blobPending[path] = true;
     fetch(url).then(function (r) {
-      if (!r.ok) throw new Error('img_fetch');
+      if (!r.ok) { var e = new Error('img_http'); e.code = 'img_http'; throw e; }
       return r.blob();
     }).then(function (b) {
       delete S.blobPending[path];
@@ -731,11 +731,18 @@
         var u = lm && photoSrc(lm.photo_path);
         if (u) $('#lbImg').src = u;
       }
-    }).catch(function () {
+    }).catch(function (err) {
       delete S.blobPending[path];
-      S.blobFail[path] = true;
-      renderList();
-      if (S.openSettings && S.settingsView === 'photos') { detachToastFrom($('#sheet')); renderSheet(); }
+      if (err && err.code === 'img_http') {
+        // 그사이 지워진 사진 — 다음 폴링이 메시지를 정리할 때까지 조용히 기다려요
+        S.blobFail[path] = 'gone';
+      } else {
+        // CORS 등으로 직접 못 받으면 서명 URL 로 대신 보여 줘요
+        S.blobFail[path] = 'cors';
+        renderList();
+        renderPin();
+        if (S.openSettings && S.settingsView === 'photos') { detachToastFrom($('#sheet')); renderSheet(); }
+      }
     });
   }
   function allPhotoPaths() {
@@ -990,7 +997,7 @@
     var url = m.previewUrl || photoSrc(path);
     if (!url) {
       ensurePhotoUrls(true);
-      if (S.urls[path] && !S.blobPending[path] && !S.blobUrls[path] && S.blobFail[path]) url = S.urls[path].url;
+      if (S.urls[path] && !S.blobPending[path] && !S.blobUrls[path] && S.blobFail[path] === 'cors') url = S.urls[path].url;
       if (!url) {
         // blob 준비를 잠깐 기다렸다가 다시 열어요
         var tries = (S.lbTries || 0) + 1;
