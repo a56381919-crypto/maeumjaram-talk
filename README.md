@@ -16,6 +16,7 @@
 ## 기능
 
 - 가족 단톡방 1개: 날짜 구분선, 내 말풍선(오른쪽 연노랑) · 가족 말풍선(왼쪽 연민트), 보낸 시각, 링크 자동 연결, 긴 글 줄바꿈
+- 공유·링크 카드·사진 여러 장: 안드로이드 share_target / 단축어 URL 로 받은 내용을 입력창에 자동 채움 · 입력창 위 `🔗 링크 붙여넣기` · 말풍선 안 네이버지도·카카오맵·구글지도·유튜브·일반 링크 카드(서버 OG 미리보기) · 사진 최대 10장 골라 순차 전송 → 카톡식 묶음 격자(2분 이내 연속) · 라이트박스 ‹/› 넘기기와 핀치·더블탭·버튼 확대(1x~4x) · 엔터는 줄바꿈(전송은 버튼으로)
 - 실시간 반영: 3.5초 폴링 + 탭 복귀 시 즉시 갱신 + 보낼 때 낙관적 표시(보내는 중…) — 바뀐 내용이 있을 때만 다시 그림
 - 사진: 고르면 클라이언트에서 최대 1280px JPEG 로 압축 → 비공개 버킷 `mt-chat-photos` 에 서명 업로드 URL 로 직접 업로드 → 말풍선 썸네일 → 누르면 전체 화면 보기(라이트박스)
 - 이모지 반응: `❤️ 👍 😊 😂 🎉` 토글 (누가 눌렀는지 색 점·이름으로 표시)
@@ -47,6 +48,7 @@ api/_push.js               웹 푸시 발송 도우미 (web-push · VAPID · 404
 api/auth.js                roles · signup · login · logout · me · change_password
 api/chat.js                list · send(푸시 발송 · reply_to_id) · delete · delete_photo · react · pin · notice · delete_all · events · event_save · event_delete · photo_upload_url · photo_urls · photos · room_name · my_name · chat_bg · avatar_upload_url · avatar_set · avatar_remove
 api/push.js                key · subscribe · unsubscribe · read · unread · test
+api/link-preview.js        링크 OG 미리보기 (세션 토큰 필요 · HTTPS 공인 IP 만 · 3초 타임아웃 · 300KB 상한 · 리다이렉트 3회 제한 · 캐시)
 supabase/mt-schema.sql     mt_* 테이블 · RPC · RLS/권한 · 비공개 버킷 (재실행 안전)
 supabase/mt-migration-v2-push.sql  v2 마이그레이션: last_read_message_id · mt_push_subscriptions · 푸시/읽음 RPC · reply_to_id (재실행 안전)
 supabase/mt-migration-v3-custom.sql v3 마이그레이션: room_name · avatar_path · chat_bg · mt_set_room_name/mt_set_my_name/mt_set_chat_bg/mt_set_avatar · mt_chat_list/mt_message_json/mt_list_push_targets 갱신 (재실행 안전)
@@ -164,6 +166,42 @@ SUPABASE_SERVICE_ROLE_KEY="..." LD_LIBRARY_PATH=/workspace/.libs-all python3 wor
   - DB 검증 `work/maeumjaram-talk/v5-sql-test.sql` (`BEGIN … ROLLBACK`, `SET LOCAL ROLE service_role`, 임시 엄마·아빠 토큰): 아빠 `forbidden`·가짜 토큰 `unauthorized`·엄마 `{ok:true, deleted:103, photo_paths:[2장]}`·삭제 후 `mt_messages 0`·공지 메시지 고정 해제·멤버 4명 유지·삭제 후 새 메시지 id 268(>267)에 `unread_count 3` → 아빠 읽으면 2 → 다시 삭제 `deleted:1` → 답장(reply_to_id) 1건 있는 상태에서도 삭제 `deleted:3` 성공. 롤백 후 실제 데이터 무변경(메시지 103·사진 2·답장 1·멤버 4·일정 1·세션 9), 진단용 임시 테이블/함수 삭제 완료. `api/chat.js` delete_all 은 RPC 성공 후 Storage 정리 실패를 try/catch 로 `photos_failed` 로만 계산해 삭제 성공을 막지 않음(변경 없음)
 - 회귀: `test_v4.py` **127/127** · `test_custom.py` **86/86** · `test_composer.py` **95/95** · `test_kb_lastmsg.py` **96/96** · `test_reply.py` **29/29** · `test_push.py` **46/46**
 - 배포 검증(커밋 `16044d5`): Vercel 자동 배포 · 배포 정적 파일 **14/14 SHA-256 일치** · 배포본 미러로 `test_event_form.py` **103/103** · 실서비스 `POST /api/chat {action:'delete_all'}` 가짜 토큰 → `{"ok":false,"code":"unauthorized"}`(502 아님) · DB v5 적용 후 실제 가족 데이터 무변경(메시지 103·사진 2·답장 1·멤버 4·일정 1) · 임시 Supabase PAT(`mt-delete-all-fix-temp`) 삭제, vault 임시 시크릿(`SUPABASE_PAT`·`SUPABASE_SERVICE_ROLE_KEY`) 삭제
+
+## 공유·링크 카드·사진 묶음·라이트박스 확대·줄바꿈 (2026-12-25)
+
+### 1. 외부 공유(share_target) · 단축어 호환
+- `manifest.json` 에 `share_target`(action `/`, method `GET`, params `title`·`text`·`url`) 추가 — 안드로이드 크롬 공유 시트에서 "마음자람 톡"으로 사진 말고 링크·글을 보낼 수 있음
+- `assets/app.js` `captureShareFromUrl()` 이 앱 시작 시 URL 쿼리를 읽어 **중복 제거**(text 안에 이미 있는 제목·URL, 프로토콜 없는 주소까지 비교) 후 `title → text → url` 순으로 줄바꿈 조합 → `history.replaceState` 로 쿼리 파라미터를 즉시 제거
+- 로그인된 상태면 채팅 화면이 그려지자마자 `#msgInput` 에 채우고 포커스 + `autoGrow()`; 미로그인이면 `sessionStorage('mt.share.draft.v1')` 에 잠시 보관했다가 **로그인 직후** 입력창에 채움
+- 아이폰 단축어 형식: `https://maeumjaram-talk.vercel.app/?text=<URL 인코딩한 내용>` (또는 `?share=<내용>`, `?title=…&url=…` 도 동일하게 동작)
+
+### 2. 링크 붙여넣기 버튼 (아이폰/공통)
+- 입력창이 비어 있을 때 입력창 위에 작은 `🔗 링크 붙여넣기` 칩(`#pasteBtn`) — 누르면 `navigator.clipboard.readText()` 로 읽어 입력창에 채움(자동 클립보드 폴링 없음). 권한 거부·미지원이면 `입력창을 길게 눌러 붙여넣기 해 주세요.` 토스트. 텍스트가 있거나 사진을 고르면 칩은 자동으로 숨김
+
+### 3. 말풍선 안 링크·지도 카드
+- 메시지의 URL 마다 둥근 흰색 반투명 카드(`제목 · 도메인/설명 · 열기 →`, `target=_blank rel=noopener noreferrer`) 자동 표시 (한 메시지 최대 3개, 버블당 3개 이상 중복 링크는 하나만)
+- **패턴 카드(서버 실패에도 항상 예쁘게)**: 네이버지도(`naver.me`·`map.naver.com`·`m.place.naver.com`) 🗺️ · 카카오맵(`kko.to`·`place.map.kakao.com`·`map.kakao.com`) 📍 · 구글지도(`maps.app.goo.gl`·`goo.gl/maps`·`maps.google.com` 등) 🗺️ · 유튜브(`youtu.be`·`youtube.com`) ▶️ · 일반 웹사이트 🔗(호스트 이름)
+- **서버 OG 미리보기** `POST /api/link-preview {token, url}`: 가족 세션 토큰(`mt_auth_me`) 필수 · HTTPS + 기본 포트(443)만 · IP 리터럴·localhost/.local/.internal 등 차단 · DNS 로 해석한 모든 주소가 공인 IP 인지 검사(리다이렉트도 매번 검사, 최대 3회) · 전체 3초 타임아웃 · `text/html` 만 · HTML 300KB 상한 · 토큰별 분당 40회 제한 · 성공 응답 `Cache-Control: public, max-age=0, s-maxage=86400, stale-while-revalidate=604800` + 인스턴스 메모 캐시(10분) + 클라이언트 `sessionStorage` 캐시
+- **검색 하이라이트·XSS 안전**: `bodyHTML()` 은 원문을 URL/텍스트로 나눠 각각 `esc()` 후 검색어 `<mark>` — URL 은 표시 글자에만 `<mark>` 가 들어가고 `href` 는 원본을 `esc()` 한 값 그대로라 링크가 깨지지 않음. 카드 제목·설명·URL 모두 `esc()`
+
+### 4. 사진 여러 장 전송 · 카톡식 묶음 격자 · 라이트박스 넘기기
+- `#fileInput` 에 `multiple` — 한 번에 최대 **10장**(초과 선택 시 앞 10장만 담고 안내 토스트). `S.draftPhotos` 배열로 각각 1280px JPEG 압축(`compressPhoto`) → 입력창 위 **가로 스크롤 썸네일 스트립**(`N장 선택됨 · 약 X KB`, 각 사진 오른쪽 위 `✕` 로 개별 제거). 1장은 기존 단일 미리보기 그대로
+- 전송: `sendCurrent()` 가 **한 장씩 순차적**으로 `photo_upload_url → PUT → send`. 캡션·`reply_to_id` 는 **첫 번째 사진에만**, 나머지는 빈 본문. pending 말풍선에 `사진 올리는 중… (1/3)` → `(2/3)` → `(3/3)` 진행 표시. 한 장 실패해도 나머지는 계속 보내고 실패 건이 있을 때만 토스트. DB 스키마·`api/chat` 변경 없음(기존처럼 1장 = 1 레코드)
+- **묶음 격자**: `listHTML()` 이 같은 발신자 · 삭제 안 된 사진 메시지 · **120초 이내 연속** · 두 번째 이후는 본문·답장 없음 → 2장 이상이면 `.msg-album` 하나의 말풍선 `.photo-grid` 로 묶음. 2장·4장은 2열(`pg-2col`), 3장·5~10장은 3열(`pg-3col`), 타일 정사각형(`aspect-ratio 1/1; object-fit: cover`) 간격 3px. 캡션·답장은 첫 사진 것만, 시각·안 읽은 수·⋯ 메뉴·반응은 마지막 메시지 것. 사진 한 장 길게 누르면 그 사진 메시지 메뉴. 1장이면 기존 단일 말풍선 그대로
+- **라이트박스**: 묶음 사진을 열면 `‹ / ›` 버튼 + `2 / 4` 카운터(키보드 ←/→ 도 동작). 닫기·다른 사진으로 넘기기 시 확대 자동 1x 복구
+- 기존 `사진만 삭제`·`사진함`·Storage 실제 삭제·라이트박스 크게 보기 그대로
+
+### 5. 키패드 엔터 = 줄바꿈
+- `#msgInput` 의 Enter 자동전송 핸들러 제거, `enterkeyhint="enter"` 추가 — 모바일 키패드·PC 엔터 모두 줄바꿈, 전송은 오른쪽 전송 버튼으로만. `autoGrow()` 로 입력창 높이 증가, 말풍선은 `white-space: pre-wrap` 로 줄바꿈 그대로 표시
+
+### 6. 라이트박스 확대·축소
+- `#lightboxDlg { touch-action: none; }` + `#lightboxDlg img { touch-action: none; transform-origin: center; }` — viewport 메타에는 확대 금지 옵션 없음(`width=device-width,initial-scale=1,viewport-fit=cover` 유지)
+- **두 손가락 핀치 1x~4x**(pointer events, 두 손가락 거리 비율 + 가운데 점 이동), **더블탭/PC 더블클릭 1x ↔ 2.5x**(누른 위치 중심), **확대 상태 한 손가락/마우스 드래그 팬 + 이미지 밖으로 안 벗어나게 클램핑**, 하단 `− / 100% / +` 버튼(1x→2x→3x→4x, 확대 상태는 `data-zoom`), 트랙패드 ctrl+wheel 도 지원. 확대 중에는 버튼·캡션이 이미지 위에 떠서 누를 수 있음(z-index)
+- 검증: `work/maeumjaram-talk/test_share_album.py` **92/92** (API 모킹, 실제 `mt_*` 무접촉) — 320/390/768px 링크 카드(네이버지도·카카오맵·구글지도·유튜브·일반 OG 성공/실패) 렌더·겹침 0·가로 넘침 0·XSS 방지·검색 하이라이트+카드 공존, share_target 자동 채움·중복 제거·쿼리 제거·미로그인 후 로그인 채움·`?share=`, 붙여넣기 성공/거부 토스트, 엔터 줄바꿈·2줄 전송·pre-wrap, 11장 선택→10장 제한·개별 제거·3장 순차 전송·캡션 첫 장만·진행 상태 (1/3)(2/3)(3/3)·3장/4장(2×2) 묶음·타일 정사각형, 라이트박스 1/4→2/4→3/4·+200%·300%·전환 시 1x 복구·더블클릭 250%·팬 클램핑·핀치·터치 더블탭 1x 복귀. 콘솔 오류 0
+- `api/link-preview.js` 단위 검증 `work/maeumjaram-talk/lp/run_lp_tests.py` **56/56** (quickjs) — 사설/루프백/메타데이터 IP 차단, http·비기본 포트·IP 리터럴·localhost/.local/.internal 차단, DNS 해석 결과 검사, 리다이렉트 목적지 검사·3회 제한, content-type/메타 없음/404 처리, OG 파싱·엔티티 디코딩, 메모 캐시, 401/429
+- 회귀: `test_v4.py` **127/127** · `test_event_form.py` **103/103** · `test_custom.py` **86/86** · `test_kb_lastmsg.py` **96/96** · `test_composer.py` **95/95** · `test_push.py` **46/46** · `test_reply.py` **29/29**
+- 스크린샷: `screenshots/mt-link-cards-390.png`(390 링크·지도 카드) · `mt-share-filled-390.png`(390 share_target 자동 채움) · `mt-multi-photo.png`(390 4장 2×2 묶음) · `mt-multi-draft-390.png`(4장 선택 썸네일 스트립) · `mt-lightbox-zoom.png`(라이트박스 250% 확대)
+- `sw.js` 변경 없음(network-first 로 `manifest.json`·`assets/app.js` 즉시 반영, `/api/*` 는 가로채지 않음)
 
 ### 스크린샷 (`screenshots/`)
 

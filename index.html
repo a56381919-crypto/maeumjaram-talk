@@ -41,8 +41,17 @@
   <button id="lbClose" type="button" class="lb-close" aria-label="사진 닫기">
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
   </button>
-  <img id="lbImg" alt="사진 크게 보기">
+  <button id="lbPrev" type="button" class="lb-nav lb-prev" aria-label="이전 사진" hidden>‹</button>
+  <button id="lbNext" type="button" class="lb-nav lb-next" aria-label="다음 사진" hidden>›</button>
+  <div id="lbCount" class="lb-count" aria-live="polite" hidden></div>
+  <img id="lbImg" alt="사진 크게 보기" draggable="false">
   <div id="lbCap" class="lb-cap"></div>
+  <div id="lbZoomBar" class="lb-zoom" role="group" aria-label="사진 확대·축소">
+    <button id="lbZoomOut" type="button" class="lb-zoom-btn" aria-label="축소" title="축소">−</button>
+    <span id="lbZoomPct" class="lb-zoom-pct" aria-live="polite">100%</span>
+    <button id="lbZoomIn" type="button" class="lb-zoom-btn" aria-label="확대" title="확대">+</button>
+    <span class="lb-zoom-hint">두 번 눌러 확대 · 끌어서 이동</span>
+  </div>
 </dialog>
 
 <dialog id="sheet" aria-label="설정"></dialog>
